@@ -1,9 +1,6 @@
 target/
 tmp/
 
-# Impeccable working files (only surfaces, config and design are kept)
-.impeccable/*
-!.impeccable/surfaces/
-!.impeccable/config.json
-!.impeccable/design.json
+# Impeccable design-tool notes stay on the maintainer's computer
+.impeccable/
 __pycache__/
