@@ -1,10 +1,25 @@
-# Weekly pull requests for updated Rust crates and GitHub Actions. Each one goes through CI and review like any change.
+# Weekly: one pull request with the minor and patch updates for each ecosystem. Major upgrades are skipped here and
+# checked by hand; security updates still arrive on their own. Every pull request goes through CI and review.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      cargo-minor-and-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      actions-minor-and-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
