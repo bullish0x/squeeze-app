@@ -32,7 +32,7 @@ windows-sys = { version = "0.59", features = ["Win32_UI_Input_KeyboardAndMouse",
 
 # macOS needs an app menu, or Cmd+V (pasting the join code), Cmd+C and Cmd+Q do nothing.
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.17", default-features = false, optional = true }
+muda = { version = "0.22", default-features = false, optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
