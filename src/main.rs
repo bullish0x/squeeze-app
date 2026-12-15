@@ -1,0 +1,1204 @@
+// On Windows the app is a normal windowed app; the terminal commands still work (see attach_console).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+// ureq's error type is large by design, and the runner's spawn helper takes its settings one by one.
+#![allow(clippy::result_large_err, clippy::too_many_arguments)]
+//! The Squeeze: the Tang Gang's pool of spare GPUs and CPUs. Its first jug is the Tang Gang Life Archive.
+//!
+//! What this program does on your computer (ON-YOUR-MACHINE.md has the full list):
+//!
+//! - Talks to the hub over HTTPS only (gpu.tanggang.life unless you change it), plus one outbound WebSocket
+//!   for "Ask the archive". It never listens for connections.
+//! - Runs archive jobs and Ask answers through your own Ollama: an allow-listed chat request to a model already
+//!   on this computer, with no tools. Job inputs and results stay in memory and are never shown or saved.
+//!   When you press Start it asks Ollama to download the models the hub lists for your graphics card.
+//! - Link checks send one HEAD request to a public https address, after resolving it and refusing private,
+//!   loopback, link-local and Tailscale/CGNAT addresses.
+//! - Starts other programs: Ollama (and, with your OK, its official installer, run only if its signature checks
+//!   out), small system tools to read the hardware and idle time (nvidia-smi, PowerShell, sysctl and the like),
+//!   and, only if you switch member work on, the pinned image runners in runner.rs.
+//! - Writes its settings, activity list and webview data in its settings folder; pinned runners and models in
+//!   its data folder; and, for member work, one temporary folder per job that is deleted when the job ends.
+//!   On Windows it copies itself to %LOCALAPPDATA%\Programs and adds shortcuts; on Linux it adds a menu entry.
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[cfg(feature = "window")]
+mod gui;
+mod lane;
+mod runner;
+
+const DEFAULT_HUB: &str = "https://gpu.tanggang.life";
+
+/// Set when the window runs this process as its engine: prompts are pre-approved in the window
+/// (the person pressed Join after reading what gets installed) and status goes out as plain lines.
+static ENGINE: AtomicBool = AtomicBool::new(false);
+fn engine() -> bool { ENGINE.load(Ordering::Relaxed) }
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Config {
+    hub: String,
+    token: String,
+    name: String,
+    /// gpu, cpu or both
+    mode: String,
+    /// 0 means no limit
+    max_jobs_per_hour: u32,
+    idle_only: bool,
+    idle_minutes: u32,
+    /// Local hours to squeeze, e.g. "22-8". Empty means any time.
+    hours: String,
+    paused: bool,
+    // Settings from the window. Older config files lack them, so each has a default.
+    /// The window starts squeezing by itself after idle_minutes without mouse or keyboard.
+    #[serde(default)]
+    start_when_idle: bool,
+    #[serde(default = "on")]
+    pause_on_battery: bool,
+    #[serde(default = "on")]
+    pause_for_games: bool,
+    /// Graphics memory the Squeeze may count on, in MB. 0 means all of it. Decides the tier.
+    #[serde(default)]
+    vram_cap_mb: u64,
+    #[serde(default = "on")]
+    start_ollama: bool,
+    /// Ollama's address; empty means this computer's default.
+    #[serde(default)]
+    ollama: String,
+    #[serde(default = "week")]
+    keep_activity_days: u32,
+    /// "light", "dark", or empty to follow the system.
+    #[serde(default)]
+    theme: String,
+    /// While squeezing, also write answers for Ask the archive when the hub offers it (Mid GPU and up).
+    #[serde(default = "on")]
+    answer_ask: bool,
+    /// "What I squeeze": archive work (on by default) and member work, each off until the juicer turns it on.
+    #[serde(default = "on")]
+    squeeze_archive: bool,
+    #[serde(default)]
+    squeeze_images: bool,
+    #[serde(default)]
+    squeeze_upscale: bool,
+}
+
+fn on() -> bool { true }
+fn week() -> u32 { 7 }
+
+#[derive(Serialize, Clone, Default, Debug)]
+struct Hardware {
+    gpu: String,
+    vram_mb: u64,
+    backend: String,
+    ram_mb: u64,
+    cpu_threads: usize,
+    os: String,
+}
+
+fn config_path() -> PathBuf {
+    // A separate settings folder, e.g. for trying the app against dev/mock_hub.py without touching a real setup.
+    if let Some(d) = std::env::var_os("SQUEEZE_CONFIG_DIR") { return PathBuf::from(d).join("config.json"); }
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    base.unwrap_or_else(|| PathBuf::from(".")).join("TangGangSqueeze").join("config.json")
+}
+
+fn load_config() -> Option<Config> {
+    serde_json::from_slice(&std::fs::read(config_path()).ok()?).ok()
+}
+
+fn save_config(config: &Config) -> io::Result<()> {
+    let path = config_path();
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(&path, serde_json::to_vec_pretty(config)?)
+}
+
+// ------------------------------------------------------------------ hardware detection
+
+fn run(cmd: &str, args: &[&str]) -> Option<String> {
+    let mut command = Command::new(cmd);
+    command.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = command.output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn total_ram_mb() -> u64 {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status: MEMORYSTATUSEX = std::mem::zeroed();
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut status) != 0 {
+            return status.ullTotalPhys / 1_048_576;
+        }
+    }
+    if cfg!(target_os = "macos") {
+        if let Some(bytes) = run("sysctl", &["-n", "hw.memsize"]).and_then(|s| s.trim().parse::<u64>().ok()) {
+            return bytes / 1_048_576;
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
+        if let Some(kb) = text.lines().find(|l| l.starts_with("MemTotal:"))
+            .and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok()) {
+            return kb / 1024;
+        }
+    }
+    0
+}
+
+fn detect_hardware() -> Hardware {
+    let mut hw = Hardware {
+        cpu_threads: thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+        ram_mb: total_ram_mb(),
+        os: std::env::consts::OS.to_string(),
+        backend: "cpu".into(),
+        ..Default::default()
+    };
+    // Nvidia: the largest card wins.
+    if let Some(out) = run("nvidia-smi", &["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]) {
+        for line in out.lines() {
+            let mut parts = line.rsplitn(2, ',');
+            let vram = parts.next().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+            let name = parts.next().unwrap_or("").trim();
+            if vram > hw.vram_mb {
+                hw = Hardware { gpu: name.into(), vram_mb: vram, backend: "cuda".into(), ..hw };
+            }
+        }
+        if hw.vram_mb > 0 { return hw; }
+    }
+    // Apple Silicon: unified memory, the hub counts about two thirds of it.
+    if cfg!(target_os = "macos") && std::env::consts::ARCH == "aarch64" {
+        let chip = run("sysctl", &["-n", "machdep.cpu.brand_string"]).unwrap_or_default();
+        hw.gpu = chip.trim().to_string();
+        hw.backend = "metal".into();
+        hw.vram_mb = hw.ram_mb;
+        return hw;
+    }
+    // AMD on Linux (ROCm).
+    if let Some(out) = run("rocm-smi", &["--showmeminfo", "vram", "--csv"]) {
+        let vram = out.lines().skip(1).filter_map(|l| l.split(',').nth(1)?.trim().parse::<u64>().ok()).max().unwrap_or(0);
+        if vram > 0 {
+            hw.gpu = run("rocm-smi", &["--showproductname"]).and_then(|s| {
+                s.lines().find(|l| l.contains("Card series")).map(|l| l.rsplit(':').next().unwrap_or("").trim().to_string())
+            }).unwrap_or_else(|| "AMD GPU".into());
+            hw.vram_mb = vram / 1_048_576;
+            hw.backend = "rocm".into();
+            return hw;
+        }
+    }
+    // Windows AMD / Intel, best effort. The registry value is the only one that reports over 4 GB.
+    #[cfg(windows)]
+    {
+        let script = "Get-ItemProperty 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.DriverDesc)|$($_.'HardwareInformation.qwMemorySize')\" }";
+        if let Some(out) = run("powershell", &["-NoProfile", "-Command", script]) {
+            for line in out.lines() {
+                let mut parts = line.splitn(2, '|');
+                let name = parts.next().unwrap_or("").trim();
+                let bytes = parts.next().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+                if !name.is_empty() && bytes / 1_048_576 > hw.vram_mb {
+                    let lower = name.to_lowercase();
+                    hw.gpu = name.into();
+                    hw.vram_mb = bytes / 1_048_576;
+                    hw.backend = if lower.contains("amd") || lower.contains("radeon") { "vulkan".into() }
+                                 else if lower.contains("intel") { "intel".into() } else { "gpu".into() };
+                }
+            }
+        }
+    }
+    hw
+}
+
+// ------------------------------------------------------------------ idle and schedule
+
+#[cfg(windows)]
+fn idle_seconds() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    unsafe {
+        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if GetLastInputInfo(&mut info) == 0 { return 0; }
+        (GetTickCount().wrapping_sub(info.dwTime) / 1000) as u64
+    }
+}
+
+#[cfg(not(windows))]
+fn idle_seconds() -> u64 {
+    if cfg!(target_os = "macos") {
+        // HIDIdleTime is in nanoseconds.
+        if let Some(out) = run("ioreg", &["-c", "IOHIDSystem"]) {
+            if let Some(ns) = out.lines().find(|l| l.contains("HIDIdleTime"))
+                .and_then(|l| l.rsplit('=').next()).and_then(|v| v.trim().parse::<u64>().ok()) {
+                return ns / 1_000_000_000;
+            }
+        }
+    }
+    if let Some(out) = run("xprintidle", &[]) {
+        if let Ok(ms) = out.trim().parse::<u64>() { return ms / 1000; }
+    }
+    u64::MAX // Unknown: treat as idle rather than never squeezing.
+}
+
+/// True while a laptop runs on its battery. Desktops and unknown states count as plugged in.
+#[cfg(windows)]
+fn on_battery() -> bool {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    unsafe {
+        let mut status: SYSTEM_POWER_STATUS = std::mem::zeroed();
+        GetSystemPowerStatus(&mut status) != 0 && status.ACLineStatus == 0 && status.BatteryFlag != 128
+    }
+}
+#[cfg(target_os = "macos")]
+fn on_battery() -> bool { run("pmset", &["-g", "batt"]).map(|o| o.contains("'Battery Power'")).unwrap_or(false) }
+#[cfg(not(any(windows, target_os = "macos")))]
+fn on_battery() -> bool {
+    std::fs::read_to_string("/sys/class/power_supply/AC/online").map(|v| v.trim() == "0").unwrap_or(false)
+}
+
+/// True while a game or other full-screen app has the screen (Windows reports this itself).
+#[cfg(windows)]
+fn busy_full_screen() -> bool {
+    use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
+    let mut state = 0;
+    // 2: a full-screen app, 3: a full-screen Direct3D game, 4: presentation mode.
+    unsafe { SHQueryUserNotificationState(&mut state) == 0 && matches!(state, 2..=4) }
+}
+#[cfg(not(windows))]
+fn busy_full_screen() -> bool { false }
+
+fn local_hour() -> u32 {
+    // Hour of the local clock, without a time zone crate.
+    #[cfg(windows)]
+    let out = run("powershell", &["-NoProfile", "-Command", "(Get-Date).Hour"]);
+    #[cfg(not(windows))]
+    let out = run("date", &["+%H"]);
+    out.and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+fn within_hours(spec: &str) -> bool {
+    let spec = spec.trim();
+    if spec.is_empty() { return true; }
+    let mut parts = spec.split('-').map(|p| p.trim().parse::<u32>().unwrap_or(0));
+    let (start, end) = (parts.next().unwrap_or(0) % 24, parts.next().unwrap_or(24) % 24);
+    let hour = local_hour();
+    if start == end { true } else if start < end { hour >= start && hour < end } else { hour >= start || hour < end }
+}
+
+// ------------------------------------------------------------------ hub and Ollama
+
+fn ollama_url() -> String {
+    let chosen = load_config().map(|c| c.ollama.trim().to_string()).filter(|o| !o.is_empty());
+    let host = chosen.or_else(|| std::env::var("OLLAMA_HOST").ok()).unwrap_or_else(|| "127.0.0.1:11434".into());
+    let host = if host.starts_with("http") { host } else { format!("http://{host}") };
+    host.replace("0.0.0.0", "127.0.0.1").trim_end_matches('/').to_string()
+}
+
+pub(crate) fn agent(timeout: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(Duration::from_secs(timeout)).try_proxy_from_env(false)
+        .user_agent(concat!("TheSqueeze/", env!("CARGO_PKG_VERSION"))).build()
+}
+
+fn local_models() -> Result<Vec<Value>, String> {
+    let tags: Value = agent(10).get(&format!("{}/api/tags", ollama_url())).call()
+        .map_err(|_| "Ollama is not running".to_string())?.into_json().map_err(|e| e.to_string())?;
+    Ok(tags["models"].as_array().cloned().unwrap_or_default().into_iter()
+        .map(|m| json!({"name": m["name"], "digest": m["digest"]})).collect())
+}
+
+pub(crate) struct Hub { pub(crate) url: String, pub(crate) token: String }
+
+impl Hub {
+    fn post(&self, path: &str, body: Value, timeout: u64) -> Result<Value, ureq::Error> {
+        Ok(agent(timeout).post(&format!("{}{}", self.url, path))
+            .set("authorization", &format!("Bearer {}", self.token)).send_json(body)?
+            .into_json()?)
+    }
+    fn get_bytes(&self, path: &str) -> Result<Vec<u8>, ureq::Error> {
+        let response = agent(120).get(&format!("{}{}", self.url, path))
+            .set("authorization", &format!("Bearer {}", self.token)).call()?;
+        let mut bytes = Vec::new();
+        response.into_reader().take(8_000_000).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+}
+use std::io::Read;
+
+pub(crate) fn hub_error(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(code, _) => format!("hub answered {code}"),
+        ureq::Error::Transport(_) => "hub unreachable".into(),
+    }
+}
+
+/// Builds the request for Ollama from an allow-list, so the hub can never ask Ollama for anything
+/// but a chat with a model this computer already has.
+fn safe_chat_request(input: &Value, installed: &[Value]) -> Result<Value, String> {
+    let model = input["model"].as_str().ok_or("missing model")?;
+    if !installed.iter().any(|m| m["name"].as_str() == Some(model)) {
+        return Err("model not installed here".into());
+    }
+    let mut messages = Vec::new();
+    for message in input["messages"].as_array().ok_or("missing messages")?.iter().take(16) {
+        let role = message["role"].as_str().unwrap_or("");
+        if !["system", "user", "assistant"].contains(&role) { return Err("bad role".into()); }
+        let content = message["content"].as_str().ok_or("bad content")?;
+        if content.len() > 200_000 { return Err("content too large".into()); }
+        let mut clean = json!({"role": role, "content": content});
+        if let Some(images) = message["images"].as_array() {
+            let refs: Vec<Value> = images.iter().take(4).filter_map(|i| i.as_str())
+                .filter(|i| i.starts_with("media:") && i[6..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                .map(|i| Value::String(i.into())).collect();
+            if refs.len() != images.len() { return Err("bad image reference".into()); }
+            clean["images"] = Value::Array(refs);
+        }
+        messages.push(clean);
+    }
+    let mut options = serde_json::Map::new();
+    for key in ["temperature", "num_ctx", "num_predict", "seed", "top_p", "top_k"] {
+        if let Some(v) = input["options"].get(key).filter(|v| v.is_number()) { options.insert(key.into(), v.clone()); }
+    }
+    let mut request = json!({"model": model, "messages": messages, "stream": false, "options": options});
+    if input["format"].is_object() || input["format"].as_str() == Some("json") { request["format"] = input["format"].clone(); }
+    if let Some(think) = input["think"].as_bool() { request["think"] = Value::Bool(think); }
+    Ok(request)
+}
+
+/// Link checks only go to public https addresses, never to this computer or its local network.
+fn public_https(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    if host.is_empty() || host.contains(['@', ':', '[', ']']) { return false; }
+    if host.parse::<std::net::Ipv4Addr>().is_ok() || !host.contains('.') { return false; }
+    !(host == "localhost" || ["localhost", ".local", ".lan", ".internal", ".home", ".arpa"].iter().any(|s| host.ends_with(s)))
+}
+
+/// Addresses a link check must never reach: this computer, its local network, link-local, carrier-grade NAT
+/// and Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and the other reserved ranges.
+fn blocked_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::{IpAddr, Ipv4Addr};
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
+                || v4.is_documentation() || v4.is_multicast()
+                || o[0] == 0                                   // 0.0.0.0/8
+                || (o[0] == 100 && (o[1] & 0xC0) == 64)        // 100.64.0.0/10: carrier-grade NAT, Tailscale
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)     // 192.0.0.0/24
+                || (o[0] == 198 && (o[1] & 0xFE) == 18)        // 198.18.0.0/15
+                || o[0] >= 240                                 // 240.0.0.0/4
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let embedded = |hi: u16, lo: u16| Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8);
+            if let Some(v4) = v6.to_ipv4_mapped() { return blocked_ip(IpAddr::V4(v4)); }
+            if s[0] == 0x64 && s[1] == 0xff9b { return blocked_ip(IpAddr::V4(embedded(s[6], s[7]))); } // NAT64
+            if s[0] == 0x2002 { return blocked_ip(IpAddr::V4(embedded(s[1], s[2]))); }                // 6to4
+            v6.is_loopback() || v6.is_unspecified() || v6.is_multicast()
+                || s[..6].iter().all(|&x| x == 0)              // ::/96, IPv4-compatible
+                || (s[0] & 0xfe00) == 0xfc00                   // fc00::/7: unique local, Tailscale
+                || (s[0] & 0xffc0) == 0xfe80                   // fe80::/10: link-local
+                || (s[0] & 0xffc0) == 0xfec0                   // fec0::/10: old site-local
+                || (s[0] == 0x2001 && s[1] == 0x0db8)          // 2001:db8::/32: documentation
+        }
+    }
+}
+
+/// Resolves a link check's host and refuses it unless every address is public. The request then connects
+/// to exactly these addresses, so a name can't resolve to a public address here and a private one later.
+fn public_addrs(netloc: &str) -> io::Result<Vec<std::net::SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    let addrs: Vec<_> = netloc.to_socket_addrs()?.collect();
+    if addrs.is_empty() || addrs.iter().any(|a| blocked_ip(a.ip())) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refused: the address is not public"));
+    }
+    Ok(addrs)
+}
+
+/// Runs one job in memory and returns the output to send back.
+fn run_job(hub: &Hub, job: &Value, installed: &[Value]) -> Result<Value, String> {
+    match job["kind"].as_str() {
+        Some("ollama.chat") => {
+            let mut request = safe_chat_request(&job["input"], installed)?;
+            // Images arrive separately as opaque media ids and are inlined only in memory.
+            if let Some(messages) = request["messages"].as_array_mut() {
+                for message in messages {
+                    if let Some(images) = message["images"].as_array_mut() {
+                        for image in images.iter_mut() {
+                            if let Some(id) = image.as_str().and_then(|s| s.strip_prefix("media:")) {
+                                let bytes = hub.get_bytes(&format!("/v1/media/{id}")).map_err(|e| hub_error(&e))?;
+                                *image = Value::String(base64::engine::general_purpose::STANDARD.encode(bytes));
+                            }
+                        }
+                    }
+                }
+            }
+            let response: Value = agent(900).post(&format!("{}/api/chat", ollama_url())).send_json(request)
+                .map_err(|e| match e {
+                    ureq::Error::Status(code, _) => format!("ollama answered {code}"),
+                    ureq::Error::Transport(_) => "ollama unreachable".into(),
+                })?
+                .into_json().map_err(|e| e.to_string())?;
+            // Send back only what the archive checks; no local details.
+            Ok(json!({
+                "message": {"role": "assistant", "content": response["message"]["content"]},
+                "done_reason": response["done_reason"],
+                "prompt_eval_count": response["prompt_eval_count"],
+                "eval_count": response["eval_count"],
+                "total_duration": response["total_duration"],
+            }))
+        }
+        Some("http.check") => {
+            let url = job["input"]["url"].as_str().ok_or("missing url")?;
+            if !public_https(url) { return Err("refused: not a public https address".into()); }
+            let host = url["https://".len()..].split(['/', '?', '#']).next().unwrap_or("");
+            if public_addrs(&format!("{host}:443")).is_err() { return Err("refused: not a public https address".into()); }
+            // The same check runs again at connect time, so the request only reaches the addresses it allowed.
+            let no_redirects = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).redirects(0)
+                .try_proxy_from_env(false).resolver(public_addrs).build();
+            let status = match no_redirects.head(url).call() {
+                Ok(r) => r.status(),
+                Err(ureq::Error::Status(code, _)) => code,
+                Err(_) => 0,
+            };
+            Ok(json!({"status": status}))
+        }
+        other => Err(format!("unsupported job kind {}", other.unwrap_or("?"))),
+    }
+}
+
+fn show(me: &Value) {
+    if me.is_null() { return; }
+    println!("The Squeeze · {} oranges squeezed · {} h given",
+             me["jobs_done"].as_u64().unwrap_or(0), me["hours_given"].as_f64().unwrap_or(0.0));
+}
+
+// ------------------------------------------------------------------ showing that it runs
+
+static UTC_OFFSET_MIN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+fn load_utc_offset() {
+    #[cfg(windows)]
+    let out = run("powershell", &["-NoProfile", "-Command", "[int][TimeZoneInfo]::Local.GetUtcOffset((Get-Date)).TotalMinutes"]);
+    #[cfg(not(windows))]
+    let out = run("date", &["+%z"]).map(|z| {
+        let z = z.trim();
+        let sign = if z.starts_with('-') { -1 } else { 1 };
+        let digits: String = z.chars().filter(|c| c.is_ascii_digit()).collect();
+        let (h, m) = (digits.get(0..2).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0), digits.get(2..4).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0));
+        (sign * (h * 60 + m)).to_string()
+    });
+    if let Some(minutes) = out.and_then(|s| s.trim().parse::<i64>().ok()) { UTC_OFFSET_MIN.store(minutes, Ordering::Relaxed); }
+}
+
+/// Local wall-clock time as HH:MM:SS.
+fn clock() -> String {
+    let utc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let t = (utc + UTC_OFFSET_MIN.load(Ordering::Relaxed) * 60).rem_euclid(86_400);
+    format!("{:02}:{:02}:{:02}", t / 3600, t % 3600 / 60, t % 60)
+}
+
+fn set_title(title: &str) {
+    if engine() { println!("@title {title}"); return; }
+    #[cfg(windows)]
+    unsafe {
+        let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        windows_sys::Win32::System::Console::SetConsoleTitleW(wide.as_ptr());
+    }
+    #[cfg(not(windows))]
+    { print!("\x1b]0;{title}\x07"); io::stdout().flush().ok(); }
+}
+
+/// The live line at the bottom of the window, rewritten in place.
+fn live(line: &str) {
+    if engine() { println!("@live {}", line.trim()); return; }
+    print!("\r{line:<78}");
+    io::stdout().flush().ok();
+}
+
+/// A lasting event: printed once with the time, above the live line.
+fn announce_to(last: &mut String, reason: &str) {
+    if reason != last {
+        if !engine() { print!("\r{:<78}\r", ""); }
+        println!("[{}] {reason}", &clock()[..5]);
+        *last = reason.to_string();
+    }
+}
+
+fn lend(mut config: Config) -> ! {
+    let hub = Hub { url: config.hub.trim_end_matches('/').to_string(), token: config.token.clone() };
+    let mut hardware = detect_hardware();
+    // The member chose how much graphics memory the Squeeze may count on; the hub sets the tier from it.
+    if config.vram_cap_mb > 0 && hardware.vram_mb > config.vram_cap_mb { hardware.vram_mb = config.vram_cap_mb; }
+    let mut recent: Vec<Instant> = Vec::new();
+    let mut last_reason = String::new();
+    let mut session_done = 0u32;
+    // Ask answers: a socket to the hub's answer lane, open only while squeezing and while the hub offers it.
+    let ask_lane = lane::start(&hub.url);
+    // Member work: the hub's pinned models, refreshed every ten minutes.
+    runner::sweep();
+    let mut catalog = runner::catalog(&hub);
+    let mut catalog_at = Instant::now();
+    set_title("The Squeeze · starting");
+    // A computer without a usable graphics card only does link checks, which need no model and no Ollama.
+    let mut light_only = false;
+    match hub.post("/v1/jobs/next", json!({"models": [], "hardware": hardware, "paused": true, "fresh": true}), 30) {
+        Ok(v) => { show(&v["me"]); light_only = v["me"]["tier"].as_u64() == Some(0); }
+        Err(e) => announce_to(&mut last_reason, &format!("Waiting: {}", hub_error(&e))),
+    }
+    loop {
+        config = load_config().unwrap_or(config);
+        let wait = |secs: u64| thread::sleep(Duration::from_secs(secs));
+        recent.retain(|t| t.elapsed() < Duration::from_secs(3600));
+        let local_pause = if config.paused {
+            Some("Paused on this computer. Run `squeeze resume` to continue.".to_string())
+        } else if !within_hours(&config.hours) {
+            Some(format!("Outside your squeeze hours ({}).", config.hours))
+        } else if config.idle_only && idle_seconds() < config.idle_minutes as u64 * 60 {
+            Some("Waiting until this computer is idle.".to_string())
+        } else if config.pause_on_battery && on_battery() {
+            Some("Paused while this computer runs on battery.".to_string())
+        } else if config.pause_for_games && busy_full_screen() {
+            Some("Paused while a game or full-screen app is running.".to_string())
+        } else if config.max_jobs_per_hour > 0 && recent.len() as u32 >= config.max_jobs_per_hour {
+            Some("Reached your hourly limit.".to_string())
+        } else { None };
+        if catalog_at.elapsed() > Duration::from_secs(600) { catalog = runner::catalog(&hub); catalog_at = Instant::now(); }
+        // "What I squeeze": member kinds go to the hub only once their program and model are here and checked.
+        let want: Vec<&str> = [("image", config.squeeze_images), ("upscale", config.squeeze_upscale)].iter().filter(|k| k.1).map(|k| k.0).collect();
+        let vram = if config.vram_cap_mb > 0 { hardware.vram_mb.min(config.vram_cap_mb) } else { hardware.vram_mb };
+        let (accepts, member_models, memory_short) = runner::offer(&catalog, &want, &hardware.backend, vram);
+        let local_pause = local_pause.or_else(|| (!config.squeeze_archive && accepts.is_empty()).then(|| if memory_short {
+            "Pictures wait: this computer's memory is nearly full. They start again once other programs free some.".to_string()
+        } else {
+            "Nothing to squeeze: Archive is off and no other work is ready. Change it in Settings.".to_string()
+        }));
+        let models = if !config.squeeze_archive { Vec::new() } else { match local_models() {
+            Ok(m) => m,
+            Err(_) if light_only => Vec::new(),
+            Err(reason) => {
+                if !config.start_ollama {
+                    announce_to(&mut last_reason, &format!("Waiting: {reason}. Start Ollama and the Squeeze carries on."));
+                    wait(30);
+                    continue;
+                }
+                announce_to(&mut last_reason, &format!("Waiting: {reason}. Trying to start it..."));
+                if !start_ollama() { wait(60); }
+                continue;
+            }
+        } };
+        let archive_models: Vec<String> = models.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect();
+        let offered: Vec<Value> = models.iter().cloned().chain(member_models).collect();
+        let answer = match hub.post("/v1/jobs/next", json!({"models": offered, "paused": local_pause.is_some(),
+                                                           "accepts": accepts, "archive": config.squeeze_archive}), 30) {
+            Ok(v) => v,
+            Err(e) => {
+                if let ureq::Error::Status(401, _) = e {
+                    eprintln!("This key is no longer active. Thanks for squeezing with the Gang!");
+                    std::process::exit(2);
+                }
+                announce_to(&mut last_reason, &format!("Waiting: {}.", hub_error(&e)));
+                wait(60);
+                continue;
+            }
+        };
+        {
+            let mut l = ask_lane.lock().unwrap();
+            l.ticket = answer["answer_lane"]["ticket"].as_str().map(String::from);
+            l.on = local_pause.is_none() && config.answer_ask && l.ticket.is_some();
+        }
+        if let Some(reason) = local_pause {
+            announce_to(&mut last_reason, &reason);
+            set_title("The Squeeze · paused");
+            live(&format!("  Paused · last check-in {} · {session_done} oranges this session", clock()));
+            wait(60);
+            continue;
+        }
+        if answer["seated_now"].as_bool().unwrap_or(false) {
+            println!("[{}] Your seat is ready. Squeezing starts now.", &clock()[..5]);
+        }
+        let job = &answer["job"];
+        if job.is_null() && answer["reason"].as_str() == Some("waiting for a seat") {
+            // Alpha: every seat is taken. Stay in line; the seat opens on its own when someone steps away.
+            let position = answer["line"]["position"].as_u64().unwrap_or(1);
+            let seats = answer["line"]["seats"].as_u64().unwrap_or(24);
+            announce_to(&mut last_reason, &format!("In line: #{position} for one of {seats} alpha seats (more open in steps)."));
+            set_title("The Squeeze · in line");
+            live(&format!("  In line · #{position} of the line for {seats} seats · last check-in {}", clock()));
+            wait(answer["retry_after"].as_u64().unwrap_or(30).clamp(15, 120));
+            continue;
+        }
+        if job.is_null() {
+            let reason = if memory_short { "pictures wait until this computer has more free memory" } else { answer["reason"].as_str().unwrap_or("no work right now") };
+            announce_to(&mut last_reason, &format!("Standing by: {reason}."));
+            set_title("The Squeeze · standing by");
+            live(&format!("  Running, standing by · last check-in {} · {session_done} oranges this session", clock()));
+            wait(answer["retry_after"].as_u64().unwrap_or(60).clamp(15, 600));
+            continue;
+        }
+        let id = job["id"].as_str().unwrap_or_default().to_string();
+        let model = job["model"].as_str().filter(|m| !m.is_empty()).unwrap_or("the processor").to_string();
+        // Member work shows only its kind: never the prompt, the model or the picture.
+        let member_kind = job["kind"].as_str().and_then(|k| k.strip_prefix("member.")).map(|k| if k == "image" { "an image job" } else if k == "upscale" { "an upscale job" } else { "a member job" });
+        if let Some(what) = member_kind {
+            announce_to(&mut last_reason, &format!("Squeezing {what}."));
+            set_title("The Squeeze · squeezing");
+            live(&format!("  Squeezing {what} · started {}", clock()));
+        } else {
+            announce_to(&mut last_reason, &format!("Squeezing oranges for the archive with {model}."));
+            set_title("The Squeeze · squeezing");
+            live(&format!("  Squeezing an orange with {model} · started {}", clock()));
+        }
+            // Heartbeats keep the lease while a long job runs.
+        let done = Arc::new(AtomicBool::new(false));
+        let beat = {
+            let (done, url, token, id) = (done.clone(), hub.url.clone(), hub.token.clone(), id.clone());
+            let every = (job["lease_seconds"].as_u64().unwrap_or(900) / 3).max(30);
+            thread::spawn(move || {
+                let hub = Hub { url, token };
+                let mut last = Instant::now();
+                while !done.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_secs(1));
+                    if last.elapsed().as_secs() >= every {
+                        let _ = hub.post(&format!("/v1/jobs/{id}/heartbeat"), json!({}), 30);
+                        last = Instant::now();
+                    }
+                }
+            })
+        };
+        let started = Instant::now();
+        ask_lane.lock().unwrap().busy = true;
+        let outcome = if member_kind.is_some() {
+            runner::run_job(&hub, job, &catalog, &hardware.backend, &ollama_url(), &archive_models)
+        } else { run_job(&hub, job, &models) };
+        ask_lane.lock().unwrap().busy = false;
+        done.store(true, Ordering::Relaxed);
+        let _ = beat.join();
+        let seconds = started.elapsed().as_secs_f64();
+        let body = match outcome {
+            Ok(output) => json!({"output": output, "seconds": seconds}),
+            Err(error) => json!({"error": error, "seconds": seconds}),
+        };
+        match hub.post(&format!("/v1/jobs/{id}/result"), body, 60) {
+            Ok(v) => {
+                recent.push(Instant::now());
+                session_done += 1;
+                live(&format!("  Done in {seconds:.0} s at {} · {session_done} oranges this session", clock()));
+                if session_done % 10 == 1 { print!("\r{:<78}\r", ""); show(&v["me"]); }
+            }
+            Err(e) => announce_to(&mut last_reason, &format!("Could not hand in a job: {}.", hub_error(&e))),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ getting Ollama and the models ready
+
+/// True when the app was opened by double-click (no arguments). Errors then wait for Enter so the
+/// window does not vanish before people can read them.
+static DOUBLE_CLICK: AtomicBool = AtomicBool::new(false);
+
+fn finish(code: i32) -> ! {
+    io::stdout().flush().ok();
+    if DOUBLE_CLICK.load(Ordering::Relaxed) {
+        print!("\nPress Enter to close.");
+        io::stdout().flush().ok();
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line).ok();
+    }
+    std::process::exit(code)
+}
+
+fn fail(message: &str) -> ! {
+    if engine() { println!("@fail {message}"); finish(1); }
+    eprintln!("\n{message}");
+    eprintln!("Stuck? The setup guide and help are at gpu.tanggang.life/#help");
+    finish(1)
+}
+
+fn yes(prompt: &str) -> bool {
+    if engine() { return true; }
+    !ask(&format!("{prompt} (Y/n)"), "").to_lowercase().starts_with('n')
+}
+
+fn ollama_binary() -> Option<PathBuf> {
+    if run("ollama", &["--version"]).is_some() { return Some(PathBuf::from("ollama")); }
+    let candidates: Vec<PathBuf> = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(|d| vec![PathBuf::from(d).join("Programs").join("Ollama").join("ollama.exe")]).unwrap_or_default()
+    } else if cfg!(target_os = "macos") {
+        ["/Applications/Ollama.app/Contents/Resources/ollama", "/opt/homebrew/bin/ollama", "/usr/local/bin/ollama"].map(PathBuf::from).to_vec()
+    } else {
+        ["/usr/local/bin/ollama", "/usr/bin/ollama"].map(PathBuf::from).to_vec()
+    };
+    candidates.into_iter().find(|p| p.exists())
+}
+
+fn wait_for_ollama(seconds: u64) -> bool {
+    let start = Instant::now();
+    while start.elapsed().as_secs() < seconds {
+        if local_models().is_ok() { return true; }
+        thread::sleep(Duration::from_secs(2));
+    }
+    false
+}
+
+/// Start an installed Ollama in the background. Returns true once it answers.
+fn start_ollama() -> bool {
+    if local_models().is_ok() { return true; }
+    if cfg!(target_os = "macos") && PathBuf::from("/Applications/Ollama.app").exists() {
+        let _ = Command::new("open").args(["-a", "Ollama"]).status();
+        return wait_for_ollama(45);
+    }
+    let Some(binary) = ollama_binary() else { return false };
+    let mut command = Command::new(binary);
+    command.arg("serve").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB: Ollama keeps running after the window closes.
+        command.creation_flags(0x0800_0000 | 0x0000_0008 | 0x0100_0000);
+    }
+    if command.spawn().is_err() { return false; }
+    wait_for_ollama(45)
+}
+
+fn download(url: &str, to: &PathBuf) -> Result<(), String> {
+    let response = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(120))
+        .build().get(url).call().map_err(|e| format!("download failed ({e})"))?;
+    let total: u64 = response.header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut reader = response.into_reader().take(3_000_000_000);
+    let mut file = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    let (mut buffer, mut done, mut shown) = (vec![0u8; 1 << 16], 0u64, 0u64);
+    loop {
+        let n = reader.read(&mut buffer).map_err(|e| format!("download stopped ({e})"))?;
+        if n == 0 { break; }
+        file.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+        done += n as u64;
+        if done - shown > 4_000_000 {
+            shown = done;
+            let text = if total > 0 { format!("{} of {} MB", done / 1_048_576, total / 1_048_576) } else { format!("{} MB", done / 1_048_576) };
+            if engine() { println!("@progress {} {text}", (done * 100).checked_div(total).unwrap_or(0)); } else { print!("\r  {text}"); }
+            io::stdout().flush().ok();
+        }
+    }
+    println!();
+    Ok(())
+}
+
+/// Install Ollama from ollama.com after asking. Windows and Mac are automatic; Linux gets the one-liner.
+fn install_ollama() -> bool {
+    println!("\nThe Squeeze runs on Ollama, the free app that runs AI models on your own computer.");
+    if cfg!(target_os = "linux") && engine() {
+        // From the window: Ollama's own installer, run with the desktop's password prompt (pkexec).
+        let script = std::env::temp_dir().join("ollama-install.sh");
+        println!("Downloading Ollama...");
+        if let Err(e) = download("https://ollama.com/install.sh", &script) { eprintln!("{e}"); return false; }
+        println!("Installing Ollama. Your computer asks for your password to finish.");
+        let ok = Command::new("pkexec").arg("sh").arg(&script).stdin(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+        let _ = std::fs::remove_file(&script);
+        if !ok {
+            println!("Waiting: Ollama isn't installed yet. Run curl -fsSL https://ollama.com/install.sh | sh in a terminal, then press Start again.");
+            return false;
+        }
+        println!("Ollama is installed.");
+        return start_ollama();
+    }
+    if cfg!(target_os = "linux") {
+        println!("Install it with this command in a terminal (it asks for your password):\n");
+        println!("    curl -fsSL https://ollama.com/install.sh | sh\n");
+        ask("Press Enter when it has finished", "");
+        return start_ollama();
+    }
+    if !yes("Download and install Ollama now from ollama.com?") {
+        println!("No problem. Install it from https://ollama.com/download and open this app again.");
+        return false;
+    }
+    let temp = std::env::temp_dir();
+    if cfg!(windows) {
+        let setup = temp.join("OllamaSetup.exe");
+        println!("Downloading Ollama...");
+        if let Err(e) = download("https://ollama.com/download/OllamaSetup.exe", &setup) { eprintln!("{e}"); return false; }
+        // Only run the installer if Windows confirms it is genuinely signed by Ollama.
+        let check = format!("$s = Get-AuthenticodeSignature -LiteralPath '{}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'Ollama') {{ 'ok' }}", setup.display());
+        if run("powershell", &["-NoProfile", "-Command", &check]).map(|s| s.trim() == "ok") != Some(true) {
+            eprintln!("The download did not carry Ollama's signature, so it was not run.");
+            let _ = std::fs::remove_file(&setup);
+            return false;
+        }
+        println!("Installing Ollama (a minute or two)...");
+        let mut installer = Command::new(&setup);
+        installer.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
+        #[cfg(windows)]
+        { use std::os::windows::process::CommandExt; installer.creation_flags(0x0100_0000); } // the Ollama it starts outlives the window
+        let ok = installer.status().map(|s| s.success()).unwrap_or(false);
+        let _ = std::fs::remove_file(&setup);
+        if !ok { eprintln!("The Ollama installer did not finish."); return false; }
+    } else {
+        let zip = temp.join("Ollama-darwin.zip");
+        println!("Downloading Ollama...");
+        if let Err(e) = download("https://ollama.com/download/Ollama-darwin.zip", &zip) { eprintln!("{e}"); return false; }
+        let unpacked = temp.join("squeeze-ollama");
+        let _ = std::fs::remove_dir_all(&unpacked);
+        let app = unpacked.join("Ollama.app");
+        let ok = Command::new("ditto").args(["-xk"]).arg(&zip).arg(&unpacked).status().map(|s| s.success()).unwrap_or(false)
+            // Only install it if macOS confirms Apple's notarized signature.
+            && Command::new("spctl").args(["--assess", "--type", "execute"]).arg(&app).status().map(|s| s.success()).unwrap_or(false)
+            && Command::new("ditto").arg(&app).arg("/Applications/Ollama.app").status().map(|s| s.success()).unwrap_or(false);
+        let _ = std::fs::remove_file(&zip);
+        let _ = std::fs::remove_dir_all(&unpacked);
+        if !ok { eprintln!("Ollama could not be installed into Applications."); return false; }
+    }
+    println!("Ollama is installed.");
+    start_ollama()
+}
+
+fn ensure_ollama() {
+    if start_ollama() { return; }
+    if ollama_binary().is_some() || (cfg!(target_os = "macos") && PathBuf::from("/Applications/Ollama.app").exists()) {
+        fail("Ollama is installed but did not start. Open the Ollama app once, then open the Squeeze again.");
+    }
+    if !install_ollama() { fail("The Squeeze needs Ollama to work."); }
+}
+
+fn pull_model(model: &str) -> Result<(), String> {
+    println!("Getting the {model} model. It's a big download the first time, so grab a juice.");
+    let response = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(600))
+        .try_proxy_from_env(false).build().post(&format!("{}/api/pull", ollama_url()))
+        .send_json(json!({"model": model, "stream": true})).map_err(|e| e.to_string())?;
+    let mut last = String::new();
+    for line in io::BufReader::new(response.into_reader()).lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
+        if let Some(error) = event["error"].as_str() { println!(); return Err(error.to_string()); }
+        let status = event["status"].as_str().unwrap_or("");
+        let text = match (event["completed"].as_u64(), event["total"].as_u64()) {
+            (Some(done), Some(total)) if total > 0 => format!("  {}% of {:.1} GB", done * 100 / total, total as f64 / 1e9),
+            _ => format!("  {status}"),
+        };
+        if text != last {
+            if engine() {
+                let pct = match (event["completed"].as_u64(), event["total"].as_u64()) { (Some(d), Some(t)) if t > 0 => d * 100 / t, _ => 0 };
+                println!("@progress {pct} {}", text.trim());
+            } else { print!("\r{text:<40}"); }
+            io::stdout().flush().ok(); last = text;
+        }
+    }
+    println!("\r  Ready.{:<40}", "");
+    Ok(())
+}
+
+/// "Large GPU (12-19 GB)" -> "12 GB+", "Max GPU (20 GB+)" -> "20 GB+".
+fn min_vram(tier_name: &str) -> String {
+    let inside = tier_name.split('(').nth(1).unwrap_or("");
+    let digits: String = inside.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() { "a bigger card".into() } else { format!("{digits} GB+") }
+}
+
+/// Make sure Ollama runs and has every model this computer's tier can use.
+/// Shows every tier, what each one squeezes, and where this computer sits, so a bigger card's extra work is visible.
+fn show_ladder(needs: &Value, tier: u64) {
+    let Some(ladder) = needs["ladder"].as_array() else { return };
+    println!("\nWhat each kind of computer squeezes (each tier also does everything above it):");
+    for step in ladder {
+        let t = step["tier"].as_u64().unwrap_or(0);
+        let work: Vec<String> = step["adds"].as_array().cloned().unwrap_or_default().iter().map(|a| format!("{}{}{}",
+            a["label"].as_str().unwrap_or("?"),
+            a["model"].as_str().map(|m| format!(" with {m}")).unwrap_or_default(),
+            if !a["live"].as_bool().unwrap_or(false) { " (caught up)".to_string() }
+            else if t <= tier { " (live)".to_string() }
+            else { format!(" (live, needs {})", min_vram(step["label"].as_str().unwrap_or(""))) })).collect();
+        let here = if t == tier { "  <-- this computer" } else { "" };
+        println!("  {} {:<21} {}{here}", if t == tier { ">" } else { " " }, step["label"].as_str().unwrap_or("?"),
+            if work.is_empty() { "-".to_string() } else { work.join("; ") });
+    }
+    if let Some(next) = ladder.iter().find(|s| s["tier"].as_u64() == Some(tier + 1)) {
+        println!("  A computer with more graphics memory ({}) would also unlock the next row.", next["label"].as_str().unwrap_or("?"));
+    } else {
+        println!("  This is the top tier. Thank you, juicer.");
+    }
+}
+
+fn prepare(config: &Config) {
+    if !config.squeeze_archive {
+        println!("Archive work is off in Settings, so Ollama isn't needed.");
+        return;
+    }
+    let base = config.hub.trim_end_matches('/');
+    let tier = agent(15).get(&format!("{base}/v1/me")).set("authorization", &format!("Bearer {}", config.token)).call().ok()
+        .and_then(|r| r.into_json::<Value>().ok()).and_then(|me| me["tier"].as_u64());
+    let needs = agent(15).get(&format!("{base}/v1/needs")).call().ok().and_then(|r| r.into_json::<Value>().ok());
+    let (Some(tier), Some(needs)) = (tier, needs) else {
+        ensure_ollama();
+        println!("Could not reach the Squeeze to check models; trying again when it runs.");
+        return;
+    };
+    let usable: Vec<Value> = needs["models"].as_array().cloned().unwrap_or_default().into_iter()
+        .filter(|m| m["min_tier"].as_u64().unwrap_or(9) <= tier).collect();
+    let wanted: Vec<String> = usable.iter().filter_map(|m| m["model"].as_str().map(String::from)).collect();
+    show_ladder(&needs, tier);
+    if !usable.is_empty() {
+        println!("\nModels this computer uses (the same models the archive itself uses):");
+        for m in &usable {
+            println!("  {}  for {}", m["model"].as_str().unwrap_or("?"), m["used_for"].as_str().unwrap_or("archive work").to_lowercase());
+        }
+    }
+    if !wanted.is_empty() { ensure_ollama(); }
+    if wanted.is_empty() {
+        println!("This computer is ready. It does link checks, which need no graphics card and no download.");
+        return;
+    }
+    let local = local_models().unwrap_or_default();
+    for m in &usable {
+        let Some(model) = m["model"].as_str() else { continue };
+        let accepted: Vec<&str> = m["digests"].as_array().map(|d| d.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        let have = local.iter().find(|i| i["name"].as_str() == Some(model)).and_then(|i| i["digest"].as_str()).map(|d| d.trim_start_matches("sha256:"));
+        // Missing, or an older build than the work asks for: fetch the current one. Ollama only downloads what changed.
+        let stale = matches!(have, Some(d) if !accepted.is_empty() && !accepted.contains(&d));
+        if have.is_none() || stale {
+            if stale { println!("{model} has a newer build; updating it."); }
+            if let Err(e) = pull_model(model) { fail(&format!("Could not download {model}: {e}")); }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ setup
+
+fn ask(prompt: &str, default: &str) -> String {
+    print!("{prompt}{}: ", if default.is_empty() { String::new() } else { format!(" [{default}]") });
+    io::stdout().flush().ok();
+    let mut line = String::new();
+    // No one at the keyboard (stdin closed): stop instead of asking forever.
+    if matches!(io::stdin().lock().read_line(&mut line), Ok(0) | Err(_)) {
+        println!("\nNo keyboard here. Run it again with --code SQZ-... to join.");
+        std::process::exit(2);
+    }
+    let line = line.trim();
+    if line.is_empty() { default.to_string() } else { line.to_string() }
+}
+
+fn flag(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+fn setup(args: &[String]) -> Config {
+    let hw = detect_hardware();
+    println!("GM, it's the Squeeze. Thanks for joining the Gang's pool. First jug: the Tang Gang Life Archive.\n");
+    if hw.vram_mb > 0 {
+        println!("Found {} ({} GB).", hw.gpu, hw.vram_mb / 1024);
+    } else {
+        println!("No graphics card found. This computer can still take light CPU work.");
+    }
+    let interactive = flag(args, "--code").or_else(|| flag(args, "--invite")).is_none();
+    let hub = flag(args, "--hub").unwrap_or_else(|| DEFAULT_HUB.into());
+    let mut invite = flag(args, "--code").or_else(|| flag(args, "--invite")).unwrap_or_default();
+    while invite.trim().is_empty() {
+        invite = ask("Paste your join code from gpu.tanggang.life", "");
+    }
+    let mut name = flag(args, "--name").unwrap_or_default();
+    let default_mode = if hw.vram_mb > 0 { "gpu" } else { "cpu" };
+    let (mut mode, mut limit, mut idle, mut hours) = (
+        flag(args, "--mode").unwrap_or_else(|| default_mode.into()), flag(args, "--max-per-hour").unwrap_or_else(|| "0".into()),
+        flag(args, "--idle-only").unwrap_or_else(|| "n".into()), flag(args, "--hours").unwrap_or_default());
+    if interactive {
+        name = ask("Nickname (optional, anything you like)", "");
+        if !yes("Squeeze any time your computer is on, with no limits? Say n to set hours or idle-only") {
+            mode = ask("Use GPU, CPU or both (gpu/cpu/both)", default_mode);
+            limit = ask("Most oranges per hour (0 for no limit)", "0");
+            idle = ask("Only squeeze when this computer is idle (y/n)", "n");
+            hours = ask("Squeeze hours, e.g. 22-8 (blank for any time)", "");
+        }
+    }
+    let mode = if ["gpu", "cpu", "both"].contains(&mode.as_str()) { mode } else { "both".into() };
+    let result = agent(30).post(&format!("{}/v1/register", hub.trim_end_matches('/')))
+        .send_json(json!({"invite": invite.trim(), "name": name, "hardware": hw, "mode": mode}));
+    let answer: Value = match result {
+        Ok(r) => r.into_json().unwrap_or(Value::Null),
+        Err(ureq::Error::Status(_, r)) => {
+            let v: Value = r.into_json().unwrap_or(Value::Null);
+            fail(&format!("Setup failed: {}", v["error"].as_str().unwrap_or("that code didn't work")));
+        }
+        Err(_) => fail(&format!("Setup failed: could not reach {hub}. Check your internet connection.")),
+    };
+    let config = Config {
+        hub, name, mode, token: answer["token"].as_str().unwrap_or_default().into(),
+        max_jobs_per_hour: limit.parse().unwrap_or(0),
+        idle_only: idle.to_lowercase().starts_with('y'), idle_minutes: 5, hours, paused: false,
+        pause_on_battery: true, pause_for_games: true, start_ollama: true, keep_activity_days: 7, answer_ask: true, squeeze_archive: true,
+        ..Default::default()
+    };
+    if let Err(e) = save_config(&config) { fail(&format!("Could not save settings: {e}")); }
+    println!("\nYou're in the Squeeze, juicer. This computer joins as: {}.", answer["tier_label"].as_str().unwrap_or("?"));
+    config
+}
+
+fn need_config() -> Config {
+    load_config().unwrap_or_else(|| fail("This computer isn't set up yet. Open the app without options, or run `squeeze setup`."))
+}
+
+/// A windowed exe has no console; when started from a terminal, write to that terminal instead.
+#[cfg(windows)]
+fn attach_console() {
+    unsafe { windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS); }
+}
+
+/// Whether a window can open here. Windows and macOS always have a screen; Linux needs X11 or Wayland
+/// (over SSH or on a server the app stays in the terminal).
+#[cfg(feature = "window")]
+fn has_screen() -> bool {
+    if cfg!(any(windows, target_os = "macos")) { return true; }
+    std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some()
+}
+
+fn main() {
+    // Older macOS hands apps opened from Finder a -psn_ argument; it means nothing to us.
+    let mut args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn_")).collect();
+    // No arguments: the window, on every system that has a screen. `squeeze start`, `run` and friends stay terminal commands.
+    #[cfg(feature = "window")]
+    if (args.is_empty() && has_screen()) || args.first().map(String::as_str) == Some("--window") { return gui::run(); }
+    if args.first().map(String::as_str) == Some("--engine") {
+        args.remove(0);
+        ENGINE.store(true, Ordering::Relaxed);
+        // macOS and Linux: the window holds the other end of stdin. When it closes, however it closes, stop.
+        #[cfg(not(windows))]
+        thread::spawn(|| { let _ = io::copy(&mut io::stdin(), &mut io::sink()); runner::stop_running(); std::process::exit(0); });
+    } else {
+        #[cfg(windows)]
+        attach_console();
+    }
+    load_utc_offset();
+    DOUBLE_CLICK.store(args.is_empty() && !engine(), Ordering::Relaxed);
+    let command = args.first().map(String::as_str).unwrap_or("start");
+    match command {
+        // Double-click: set up if needed, get Ollama and the model ready, then squeeze.
+        "start" => {
+            let config = load_config().unwrap_or_else(|| setup(&args));
+            prepare(&config);
+            println!("\nSqueezing for the archive. Leave this window open; close it to stop.\n");
+            lend(config)
+        }
+        "setup" => {
+            let config = setup(&args);
+            prepare(&config);
+            println!("All set. Start squeezing with: squeeze run");
+        }
+        "prepare" => prepare(&need_config()),
+        // Member work from the terminal (servers without a window): squeeze add images | add upscaling | remove ...
+        "add" | "remove" => {
+            let mut config = need_config();
+            let kind = match args.get(1).map(String::as_str) {
+                Some("images" | "image") => "image",
+                Some("upscaling" | "upscale") => "upscale",
+                _ => { println!("squeeze {command} images | upscaling"); return; }
+            };
+            let hub = Hub { url: config.hub.trim_end_matches('/').to_string(), token: config.token.clone() };
+            let catalog = runner::catalog(&hub);
+            let hw = detect_hardware();
+            let vram = if config.vram_cap_mb > 0 { hw.vram_mb.min(config.vram_cap_mb) } else { hw.vram_mb };
+            let label = if kind == "image" { "Images" } else { "Upscaling" };
+            if command == "remove" {
+                runner::remove(kind, &catalog, &hw.backend);
+                if kind == "image" { config.squeeze_images = false } else { config.squeeze_upscale = false }
+                save_config(&config).expect("could not save settings");
+                println!("{label}: removed, and switched off.");
+                return;
+            }
+            let view = runner::kind_view(&catalog, kind, label, true, &hw.backend, vram);
+            let Some(missing) = view["missing"].as_u64() else { fail(&format!("{label}: {}", view["why"].as_str().unwrap_or("not on this computer"))) };
+            if missing > 0 {
+                println!("{label} downloads {} once: {} and the {}. Each file is checked before it's used.",
+                         runner::size(missing), view["model"].as_str().unwrap_or("?"), view["program"].as_str().unwrap_or("runner"));
+                if !yes("Download it now?") { return; }
+                let mut shown = 0u64;
+                let mut progress = |done: u64, total: u64| {
+                    if done - shown >= 50_000_000 || done == total { shown = done; print!("\r  {:.2} of {:.2} GB", done as f64 / 1e9, total as f64 / 1e9); io::stdout().flush().ok(); }
+                };
+                match runner::install(kind, &catalog, &hw.backend, vram, &mut progress, &AtomicBool::new(false)) {
+                    Ok(model) => println!("\n{label}: ready ({model})."),
+                    Err(e) => fail(&format!("{label}: the download stopped ({e}).")),
+                }
+            }
+            if kind == "image" { config.squeeze_images = true } else { config.squeeze_upscale = true }
+            save_config(&config).expect("could not save settings");
+            println!("{label}: on. The Squeeze runs them for members when there's no archive work.");
+        }
+        "hardware" => println!("{:#?}", detect_hardware()),
+        "pause" | "resume" => {
+            let mut config = need_config();
+            config.paused = command == "pause";
+            save_config(&config).expect("could not save settings");
+            println!("{}", if config.paused { "Paused. The current orange finishes first." } else { "Back to squeezing." });
+        }
+        "status" => {
+            let config = need_config();
+            let response = agent(15).get(&format!("{}/v1/me", config.hub.trim_end_matches('/')))
+                .set("authorization", &format!("Bearer {}", config.token)).call();
+            match response.ok().and_then(|r| r.into_json::<Value>().ok()) {
+                Some(me) => { show(&me); if config.paused { println!("Paused on this computer."); } }
+                None => eprintln!("Could not reach the hub."),
+            }
+        }
+        "run" => {
+            let config = need_config();
+            println!("The Squeeze. GM! Press Ctrl+C to stop; `squeeze pause` pauses.");
+            lend(config)
+        }
+        _ => {
+            println!("squeeze            set up (first time), get ready, and start squeezing");
+            println!("squeeze setup | prepare | run | status | pause | resume | hardware");
+            println!("squeeze add images | add upscaling | remove images | remove upscaling");
+            println!("Settings file: {}", config_path().display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_checks_refuse_non_public_addresses() {
+        for ip in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "100.100.100.100",
+                   "100.127.255.255", "0.0.0.0", "255.255.255.255", "198.18.0.1", "::1", "::", "fe80::1", "fd7a:115c:a1e0::1",
+                   "fc00::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "2002:c0a8:101::1"] {
+            assert!(blocked_ip(ip.parse().unwrap()), "{ip} should be refused");
+        }
+        for ip in ["8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
+            assert!(!blocked_ip(ip.parse().unwrap()), "{ip} should be allowed");
+        }
+    }
+
+    #[test]
+    fn link_checks_refuse_names_that_resolve_locally() {
+        assert!(public_addrs("127.0.0.1:443").is_err());
+        assert!(public_addrs("[::1]:443").is_err());
+        assert!(public_addrs("100.101.102.103:443").is_err());
+        assert!(public_addrs("localhost:443").is_err());
+        assert!(public_addrs("8.8.8.8:443").is_ok());
+    }
+
+    #[test]
+    fn link_checks_take_https_names_only() {
+        assert!(public_https("https://example.com/page"));
+        assert!(!public_https("http://example.com/"));
+        assert!(!public_https("https://10.0.0.1/"));
+        assert!(!public_https("https://printer.local/"));
+        assert!(!public_https("https://user@example.com/"));
+        assert!(!public_https("https://example.com:8443/"));
+    }
+}

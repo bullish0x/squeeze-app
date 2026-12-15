@@ -1,0 +1,743 @@
+// The Squeeze window. Rust owns the engine, the config and the hub; it pushes the whole state here with
+// window.squeeze.render(state) whenever something changes, and this page sends back what the juicer pressed.
+(() => {
+"use strict";
+
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const icon = (id) => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`;
+
+const TIERS = ["CPU only", "Small", "Mid", "Large", "Max"];
+const CAPS = [3000, 7000, 11000, 18000];
+// First run shows one short screen; How it works opens the full four-step guide.
+let guideFull = false;
+const guideSteps = () => (guideFull ? GUIDE.length : 1);
+const MODE = { ready: 0, starting: 1, "standing by": 2, squeezing: 3, paused: 4, "in line": 5, stopped: 6, join: 2 };
+const WORKING = new Set(["starting", "standing by", "squeezing", "in line"]);
+
+function send(cmd, extra = {}) {
+  const msg = JSON.stringify({ cmd, ...extra });
+  if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(msg);
+  else if (window.squeezeMock) window.squeezeMock(JSON.parse(msg));
+}
+
+// ---------- helpers carried over from the old window ----------
+function tierParts(label) {
+  const name = label.split(" (")[0].replace(" GPU", "");
+  const range = (label.split("(")[1] || "").replace(")", "").replace("-", "–");
+  return [name, range];
+}
+const tierOfMb = (mb) => (mb >= 19000 ? 4 : mb >= 12000 ? 3 : mb >= 7500 ? 2 : mb >= 4000 ? 1 : 0);
+const plural = (n) => (n === 1 ? "1 orange" : `${n} oranges`);
+function needsText(range) {
+  const d = (range.match(/^\d+/) || [""])[0];
+  return d ? `Needs ${d} GB+` : "Needs a bigger card";
+}
+const FALLBACK_LADDER = ["CPU only", "Small GPU (4-7 GB)", "Mid GPU (8-11 GB)", "Large GPU (12-19 GB)", "Max GPU (20 GB+)"].map((label, tier) => ({ tier, label }));
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function dayLabel(day, today) {
+  if (today - day === 0) return "Today";
+  if (today - day === 1) return "Yesterday";
+  const d = new Date(day * 86400000);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+// Which system the app runs on (from Rust); the browser preview counts as Windows.
+const onWindows = () => !S || !S.os || S.os === "windows";
+const MENU_STEP = {
+  windows: "The Squeeze adds itself to your Start menu.",
+  macos: "The Squeeze opens from your Applications folder.",
+  linux: "The Squeeze adds itself to your app menu.",
+};
+const shortGpu = (g) => g.replace(/^NVIDIA GeForce |^NVIDIA |^AMD Radeon |^Intel\(R\) /, "");
+function hoursText(h) { return h == null ? null : h < 10 ? h.toFixed(1) : String(Math.round(h)); }
+
+// ---------- state ----------
+let S = null;                 // the last state from Rust
+let view = null;              // main | guide | settings
+let step = 0;                 // guide step
+let lastDone = null;          // session_done seen last, to fire the burst
+let localJoinError = "";
+let themePref = "";
+let shownHead = "", shownDetail = "";
+let eventsSig = "";
+let settingsBuilt = false;
+let settingsSig = "";
+
+const app = $("#app");
+
+// ---------- theme ----------
+const mqLight = window.matchMedia("(prefers-color-scheme: light)");
+function applyTheme() {
+  const pref = (S && S.test && S.test.theme) || themePref || "dark";
+  const light = pref === "light" || (pref === "system" && mqLight.matches);
+  const want = light ? "light" : "dark";
+  if (document.documentElement.dataset.theme !== want) {
+    document.documentElement.dataset.theme = want;
+    send("theme", { dark: !light });
+  }
+}
+mqLight.addEventListener("change", applyTheme);
+
+// ---------- the press ----------
+// The scene is inline SVG in index.html, moved by CSS keyed off data-mode. No runtime, no watermark.
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const P = { mode: -1, working: null, fill: -1, turns: 0 };
+
+// The "+1 orange" pops up beside the glass, wherever the scene has been fitted.
+function fitPress() {
+  const press = $(".press"), scene = $("#scene");
+  if (!press || !scene || $("#stage").hidden) return;
+  const m = scene.getScreenCTM();
+  if (!m) return;
+  const r = press.getBoundingClientRect();
+  press.style.setProperty("--pop-x", `${Math.round(m.a * 470 + m.e - r.left)}px`);
+  press.style.setProperty("--pop-y", `${Math.round(m.d * 250 + m.f - r.top)}px`);
+}
+new ResizeObserver(fitPress).observe(document.body);
+
+// What the press shows: the live state on the main and join screens, a demo in the guide.
+function pressState() {
+  if (!S) return { mode: 0, working: false, fill: 0 };
+  if (view === "guide") {
+    const demo = !guideFull || step === 0 || step === 2;
+    return { mode: demo ? 3 : 0, working: demo, fill: demo ? 0.42 : 0 };
+  }
+  const st = S.state;
+  const done = S.session_done || 0;
+  return { mode: MODE[st] ?? 0, working: WORKING.has(st) || st === "join", fill: done > 0 ? Math.min(1, 0.14 + done * 0.086) : 0 };
+}
+
+function syncPress() {
+  const p = pressState(), scene = $("#scene");
+  if (p.mode !== P.mode) { scene.dataset.mode = p.mode; P.mode = p.mode; }
+  if (p.working !== P.working) { scene.classList.toggle("working", p.working); P.working = p.working; }
+  if (Math.abs(p.fill - P.fill) > 1e-4) { P.fill = p.fill; $("#level").style.transform = `translateY(${(4 - 94 * p.fill).toFixed(2)}px)`; }
+  $(".mark").classList.toggle("working", S ? S.state === "squeezing" || S.state === "standing by" || S.state === "starting" : false);
+}
+
+// Seven drops fly off the half: [end x, peak y, peak frame, end y, end frame] at 60 fps.
+const DROPS = [[-150, -48, 14, 74, 38], [-108, -62, 14, -8, 36], [-56, -108, 15, -58, 34], [18, -128, 16, -76, 34],
+  [92, -98, 15, -44, 36], [150, -56, 14, 12, 38], [212, -44, 13, 96, 40]];
+function pressBurst() {
+  if (reduceMotion.matches) return;
+  const ease = "cubic-bezier(.3, .7, .5, 1)";
+  $("#spray").animate([{ opacity: 1 }, { opacity: 1, offset: 0.64 }, { opacity: 0 }], { duration: 733 });
+  document.querySelectorAll("#spray .drop").forEach((d, i) => {
+    const [x, py, pf, ey, ef] = DROPS[i], k = pf / ef;
+    d.animate([
+      { transform: "translate(0px, 0px) scale(.3)" },
+      { transform: `translate(${(x * k * 1.35).toFixed(1)}px, ${py}px) scale(1)`, offset: k, easing: "ease-in" },
+      { transform: `translate(${x}px, ${ey}px) scale(1)` },
+    ], { duration: ef * 16.7, easing: ease });
+  });
+  $("#twist").animate([{ transform: "rotate(0deg)" }, { transform: "rotate(8deg)", offset: 0.21 }, { transform: "rotate(-3.4deg)", offset: 0.61 }, { transform: "rotate(0deg)" }],
+    { duration: 467, easing: "ease-in-out" });
+  $("#splash").animate([{ transform: "scale(.3)", opacity: 1 }, { transform: "scale(1.4)", opacity: 0 }], { duration: 500, easing: "ease-out" });
+}
+
+function burst() {
+  pressBurst();
+  P.turns += 1;
+  // Each orange gives the drop a quick squeeze.
+  $("#m-pop").animate([{ transform: "scale(1)" }, { transform: "scale(1.1, .9)" }, { transform: "scale(1)" }], { duration: 420, easing: "cubic-bezier(.2, .6, .4, 1)" });
+  const pop = $("#pop");
+  pop.classList.remove("go"); void pop.offsetWidth; pop.classList.add("go");
+  const n = $("#t-session");
+  n.classList.remove("bump"); void n.offsetWidth; n.classList.add("bump");
+}
+
+// ---------- render ----------
+function setText(el, text, animate) {
+  if (el.textContent === text) return;
+  el.textContent = text;
+  if (animate) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
+}
+
+function chipWord(st) {
+  return { squeezing: "Squeezing", "standing by": "Waiting for work", starting: "Waiting for work", paused: "Paused", "in line": "In line", stopped: "Needs attention" }[st] || "Ready";
+}
+
+function detailText() {
+  const st = S.state, ev = S.events || [];
+  if (S.failed) return S.failed;
+  if (S.exited) return "The Squeeze stopped unexpectedly. Start it again, or see Help.";
+  if (st === "ready") return "Press Start to add this computer's spare power to the pool. Nothing runs until you do.";
+  if (S.progress) return `Downloading ${S.progress[1]}. This happens once.`;
+  if (st === "squeezing") return `Reading the archive on your GPU${S.tier != null ? `, ${TIERS[Math.min(S.tier, 4)]} tier` : ""}. Stop any time, or close this window.`;
+  if (st === "standing by") return "Ready and waiting. Oranges arrive when a jug has work for this computer.";
+  if (st === "in line") {
+    const [place, seats] = S.line || [1, 24];
+    return `The alpha has ${seats} seats for now, and they're all squeezing. You're #${place} in line, and your seat opens on its own when someone steps away. More seats open in steps as results come in. Keep this window open.`;
+  }
+  if (st === "paused") { const last = ev[0] ? ev[0].text : ""; return last ? `${last}. It carries on by itself.` : "Paused for now. It carries on by itself."; }
+  return "Checking Ollama and the model…";
+}
+
+function renderMain() {
+  const st = S.state;
+  const head = { squeezing: "Squeezing", "standing by": "Standing by", paused: "Paused", stopped: "Stopped", ready: "Ready", "in line": "In line" }[st] || "Getting ready";
+  setText($("#headline"), head, shownHead !== "" && shownHead !== head);
+  shownHead = head;
+  const detail = detailText();
+  setText($("#detail"), detail, shownDetail !== "" && shownDetail !== detail);
+  shownDetail = detail;
+  const meter = $("#meter");
+  meter.hidden = !S.progress;
+  if (S.progress) $("#meter-fill").style.width = `${Math.max(2, S.progress[0])}%`;
+
+  const me = S.me || {};
+  $("#t-session").textContent = S.session_done || 0;
+  $("#t-all").textContent = me.jobs_done != null ? me.jobs_done : "–";
+  $("#t-hours").textContent = hoursText(me.hours_given) ?? "–";
+
+  const go = $("#btn-go");
+  const [label, ic, stop] = st === "ready" ? ["Start squeezing", "play", false] : st === "stopped" ? ["Start again", "again", false] : ["Stop squeezing", "stop", true];
+  $("#go-label").textContent = label;
+  $("use", go).setAttribute("href", `#i-${ic}`);
+  go.classList.toggle("stop", stop);
+  go.dataset.act = st === "ready" ? "start" : st === "stopped" ? "again" : "stop";
+
+  renderStanding(me);
+}
+
+function renderStanding(me) {
+  const box = $("#standing");
+  if (!S.me) { box.innerHTML = ""; return; }
+  const badges = (me.badges || []).map((b) => b.label).filter(Boolean);
+  const streak = me.streak || 0;
+  let html = badges.map((b) => `<span class="badge"><i></i>${esc(b)}</span>`).join("");
+  if (streak > 1) html += `<span class="badge streak">${streak}-day streak</span>`;
+  const w = me.week || {}, next = w.next && typeof w.next === "object" ? w.next : null;
+  let text;
+  if (w.rank === 1) text = `#1 this week with ${w.oranges} oranges. Hold the top spot.`;
+  else if (w.rank != null && next) text = `#${w.rank} this week · ${plural(next.gap || 1)} to pass @${esc(next.name || "?")}`;
+  else if (w.rank != null) text = `#${w.rank} this week`;
+  else if (next) text = `Squeeze ${plural(next.gap || 1)} to join this week's board`;
+  else text = "Squeeze an orange to get on this week's board";
+  html += `<span class="rank">${text}</span>`;
+  if (me.username == null) html += `<button class="nudge" type="button" data-go="settings">Pick a name for the leaderboard</button>`;
+  if (box.innerHTML !== html) box.innerHTML = html;
+}
+
+function trackHtml(steps, mine) {
+  const segs = steps.map((s, i) => {
+    const t = s.tier ?? i;
+    const [name, range] = tierParts(s.label || "?");
+    const place = t === mine ? "mine" : t < mine ? "below" : "above";
+    const short = name === "CPU only" && steps.length >= 5 ? "CPU" : name;
+    const nw = (x) => `<span class="nw">${esc(x)}</span>`;
+    const need = needsText(range);
+    const under = place === "mine" ? `You${range ? " · " + nw(range) : ""}` : place === "below" ? (range ? nw(range) : "Any computer")
+      : need.startsWith("Needs ") ? `Needs ${nw(need.slice(6))}` : esc(need);
+    return `<div class="seg ${place}"><b>${esc(short)}</b><small>${under}</small></div>`;
+  }).join("");
+  return `<div class="track" style="grid-template-columns:repeat(${steps.length},1fr)">${segs}</div>`;
+}
+
+function runsHtml(steps, mine) {
+  let rows = "";
+  for (const s of [...steps].reverse().filter((s) => (s.tier || 0) <= mine)) {
+    for (const add of s.adds || []) {
+      rows += `<div class="run${add.live ? " live" : ""}"><i></i><span>${esc(add.label || "?")}</span><em>${add.live ? "Live" : "Stands by"}</em></div>`;
+    }
+  }
+  const nxt = steps.find((s) => (s.tier || 0) === mine + 1);
+  let tail = "";
+  if (nxt) {
+    const [name, range] = tierParts(nxt.label || "?");
+    const adds = (nxt.adds || []).map((a) => a.label).filter(Boolean);
+    if (adds.length) tail = `<p class="next">${esc(name)} (${esc(range)}) would add: ${esc(adds.join("; ").toLowerCase())}</p>`;
+  }
+  return `<div class="runs"><p class="cap">What it runs</p>${rows}${tail}</div>`;
+}
+
+function renderRail() {
+  const gpu = $("#gpu");
+  gpu.hidden = !S.gpu;
+  $("#gpu-name").textContent = shortGpu(S.gpu || "");
+  gpu.title = S.gpu || "";
+  const tiers = $("#tiers");
+  const ladder = Array.isArray(S.ladder) ? S.ladder : null;
+  const html = ladder && ladder.length && S.tier != null
+    ? trackHtml(ladder, S.tier) + runsHtml(ladder, S.tier)
+    : `<p class="muted">Checking which tier this computer is…</p>`;
+  if (tiers.innerHTML !== html) tiers.innerHTML = html;
+  renderActivity();
+}
+
+function dayOf(at) { return Math.floor((at + (S.utc_offset_min || 0) * 60) / 86400); }
+
+function renderActivity() {
+  const ev = S.events || [];
+  const sig = ev.length + ":" + (ev[0] ? ev[0].at + ev[0].text : "");
+  const today = dayOf(S.now || Date.now() / 1000);
+  const todayOranges = ev.filter((e) => dayOf(e.at) === today && e.text.startsWith("Squeezed")).length;
+  const pill = $("#today");
+  const pillHtml = todayOranges === 0 ? "No oranges yet today" : `<i></i>${plural(todayOranges)} today`;
+  if (pill.innerHTML !== pillHtml) pill.innerHTML = pillHtml;
+  if (sig === eventsSig) return;
+  const prevTop = eventsSig ? eventsSig : null;
+  eventsSig = sig;
+  const box = $("#activity");
+  if (!ev.length) { box.innerHTML = `<p class="empty">Nothing yet. Press Start and each orange shows up here.</p>`; return; }
+  const known = new Set($$(".ev", box).map((e) => e.dataset.k));
+  let html = "", last = null;
+  for (const e of ev) {
+    const d = dayOf(e.at);
+    if (d !== last) { html += `<div class="day">${dayLabel(d, today)}</div>`; last = d; }
+    const k = e.at + "|" + e.text;
+    const fresh = prevTop && !known.has(k) ? " fresh" : "";
+    html += `<div class="ev${e.text.startsWith("Squeezed") ? " orange" : ""}${fresh}" data-k="${esc(k)}"><time>${esc(e.time)}</time><i></i><span>${esc(e.text)}</span></div>`;
+  }
+  box.innerHTML = html;
+}
+
+// ---------- guide ----------
+const GUIDE = [
+  ["Your computer joins the Gang's pool", "The Squeeze pools Tang Gang members' spare computers to squeeze big community projects, called jugs. The first jug is the Tang Gang Life Archive.", "What it is"],
+  ["Your graphics card sets your tier", "A card with more memory can take on bigger jobs. You get every job at your tier and the ones below it.", "Tiers and oranges"],
+  ["Activity is your computer's diary", "A running list of what this computer did, newest first. It stays on this computer.", "Activity"],
+  ["Nothing starts until you press Start", "Opening the app never starts work. When you're ready, press Start and this is what happens.", "When you press Start"],
+];
+const GUIDE_SHORT = ["GM, juicer.", "The Tang Gang's pool of spare computer power. First jug: the Life Archive.", "In short"];
+const point = (ic, head, text) => `<div class="point"><div class="ico">${icon(ic)}</div><div><b>${head}</b><span>${text}</span></div></div>`;
+
+function guideBody(n) {
+  const me = (S && S.me) || {};
+  if (!guideFull) return `<div class="short">${[
+    point("drop", "Oranges are small jobs", "Posts, pictures and links from the archive."),
+    point("play", "Nothing runs until Start", "Stop any time. Close the window to quit."),
+    point("lock", "Reaches out, never in", "It never reads your files."),
+  ].join("")}</div>`;
+  if (n === 0) return [
+    point("chip", "Small AI jobs, called oranges", "Each orange is one short job on a public archive source: reading an archived post, reading the text in a picture, or checking that a link still works. The result goes back to the archive."),
+    point("lock", "Nobody can see into your computer", "The app only reaches out: to the Squeeze, to fetch work and hand in results, and to download Ollama and models. Nothing can reach in, and it never reads your files."),
+    point("pause", "You decide when", `Nothing runs until you press Start. Stop any time, let it pause ${onWindows() ? "for games or " : ""}on battery, or just close the window.`),
+    point("info", "Anonymous by default", "You squeeze without a name. If you like, pick a public name for the weekly leaderboard in Settings."),
+  ].join("");
+  if (n === 1) {
+    const ladder = Array.isArray(S && S.ladder) && S.ladder.length ? S.ladder : FALLBACK_LADDER;
+    const mine = S && S.tier != null ? S.tier : tierOfMb((S && S.vram_mb) || 0);
+    const all = me.jobs_done != null ? me.jobs_done : 0, hours = hoursText(me.hours_given) ?? "0";
+    return `<div class="card" style="padding:16px 18px 14px">${trackHtml(ladder, mine)}
+      <div class="legend"><div><span class="sw mine"></span>Your tier, set by how much memory this computer's graphics card has</div>
+      <div><span class="sw below"></span>Tiers below yours. This computer takes those jobs too</div>
+      <div><span class="sw above"></span>Tiers that need a card with more memory</div></div></div>
+      <h3 class="h3">Oranges</h3>
+      <div class="minis"><div class="mini"><b>${(S && S.session_done) || 0}</b><span>this session</span></div><div class="mini"><b>${esc(all)}</b><span>all time</span></div><div class="mini"><b>${esc(hours)}</b><span>hours given</span></div></div>
+      <p class="muted" style="margin:0">The main screen counts the oranges this computer squeezed and the hours it gave. Every orange also counts toward this week's leaderboard. Under What it runs, Live means the archive needs that job now, and Stands by means it's ready for when it does.</p>`;
+  }
+  if (n === 2) {
+    const sample = [["14:36", "Squeezed an orange in 41 seconds"], ["14:35", "Squeezed an orange in 38 seconds"],
+      ["14:20", "No oranges waiting for this computer. It checks again on its own."], ["14:12", "Downloading the archive's model, one time"], ["14:10", "Joined the Squeeze"]];
+    return `<div class="card activity"><div class="day">Today</div>${sample.map(([t, x]) => `<div class="ev${x.startsWith("Squeezed") ? " orange" : ""}"><time>${t}</time><i></i><span>${x}</span></div>`).join("")}</div>
+      ${point("dots", "Filled dots are oranges", "Each one is a job this computer finished and handed back. Hollow dots are everything else: waiting for work, pauses, one-time downloads.")}
+      ${point("lock", "What happened, never what was inside", "Activity says when work ran and how long it took. It doesn't show the jobs themselves, and nothing here leaves this computer.")}
+      ${point("sliders", "Yours to keep or clear", "Keep it for 1 to 90 days, or clear it now, under Settings.")}`;
+  }
+  const items = [
+    ["Gets set up, once", "It checks for Ollama, the free app that runs AI models on your computer, and downloads the archive's model if your card can run it. Downloads happen one time."],
+    ["Asks for an orange", "It asks the Squeeze for a job that fits your tier. If none is waiting, it stands by and checks again on its own."],
+    ["Squeezes it and hands it back", "It runs the job, sends the result to the archive, and takes the next one. Each finished orange shows up in Activity."],
+    ["Steps aside when you need it", `Press Stop any time and an unfinished orange goes back for someone else. It can also pause ${onWindows() ? "for games and " : ""}on battery.`],
+  ];
+  return `<ol class="card numbered" style="margin:0">${items.map(([h, t]) => `<li><b>${h}</b><span>${t}</span></li>`).join("")}</ol>`;
+}
+
+function renderGuide(animate) {
+  const [head, sum, title] = guideFull ? GUIDE[step] : GUIDE_SHORT;
+  const dots = $("#guide-dots");
+  dots.hidden = !guideFull; $("#guide-count").hidden = !guideFull;
+  if (guideFull && !dots.children.length) {
+    dots.innerHTML = GUIDE.map((g, i) => `<button type="button" role="tab" aria-label="Step ${i + 1}: ${g[2]}" data-step="${i}"></button>`).join("");
+  }
+  $$("button", dots).forEach((b, i) => b.setAttribute("aria-selected", String(i === step)));
+  $("#guide-count").textContent = `Step ${step + 1} of ${guideSteps()}`;
+  $("#fine").textContent = !guideFull ? "How it works has the details" : step + 1 === guideSteps() ? "You can open this guide again from How it works or Settings" : "Arrow keys work too";
+  setText($("#guide-head"), head, animate);
+  setText($("#guide-sum"), sum, animate);
+  const last = step + 1 === guideSteps();
+  $("#guide-next-label").textContent = !last ? "Next" : S && S.state === "join" ? "Got it, let's join" : "Got it";
+  $("#guide-back").disabled = step === 0;
+  $("#guide-title").textContent = title;
+  const pill = $("#guide-pill");
+  if (!guideFull) pill.hidden = true;
+  else if (step === 2) { pill.hidden = false; pill.textContent = "Example"; }
+  else if (step === 1 && S && S.gpu) { pill.hidden = false; pill.innerHTML = `<i></i>${esc(shortGpu(S.gpu))}`; pill.title = S.gpu; }
+  else pill.hidden = true;
+  const body = $("#guide-body");
+  const html = guideBody(step);
+  const key = guideFull ? String(step) : "short";
+  if (animate || body.dataset.step !== key) {
+    body.innerHTML = html; body.dataset.step = key;
+    body.classList.remove("enter"); void body.offsetWidth; body.classList.add("enter");
+  }
+}
+
+function guideGo(n) {
+  if (n >= guideSteps()) return closeGuide();
+  if (n < 0) return;
+  if (n !== step) { step = n; renderGuide(true); syncPress(); fitPress(); if (n === 2) setTimeout(pressBurst, 450); }
+}
+function openGuide() { step = 0; guideFull = true; setView("guide"); }
+function closeGuide() { send("guide_done"); step = 0; setView("main"); }
+
+// ---------- settings ----------
+function cfg() { return (S && S.config) || null; }
+function saveConfig(patch, restart = false) {
+  const c = cfg(); if (!c) return;
+  Object.assign(c, patch);
+  send("config", { config: c, restart });
+  if ("theme" in patch) { themePref = c.theme; applyTheme(); markTheme(); }
+}
+function markTheme() {
+  const t = (cfg() && cfg().theme) || "dark";
+  $$(".theme button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === (t || "dark"))));
+}
+const sw = (key, on) => `<label class="switch"><input type="checkbox" data-key="${key}"${on ? " checked" : ""}><span></span></label>`;
+const row = (t, h, control) => `<div class="row"><div class="txt"><div class="t">${t}</div>${h ? `<div class="h">${h}</div>` : ""}</div>${control}</div>`;
+
+function buildSettings() {
+  const c = cfg();
+  $("#version").textContent = `Version ${(S && S.version) || ""} · Changes save as you make them`;
+  markTheme();
+  const cols = $("#settings-cols");
+  if (!c) { cols.innerHTML = `<p class="muted">Join the Squeeze first; settings appear once this computer has a code.</p>`; return; }
+  const vram = S.vram_mb || 0;
+  const real = tierOfMb(vram);
+  const effective = c.vram_cap_mb === 0 ? vram : Math.min(c.vram_cap_mb, Math.max(vram, 1));
+  const chosen = tierOfMb(effective);
+  const cardName = (S.gpu || "").split(" · ")[0].replace("NVIDIA GeForce ", "");
+  const hint = vram > 0 ? `${esc(cardName)} · ${Math.floor((vram + 512) / 1024)} GB` : "No graphics card found";
+  let opts = `<option value="auto"${c.vram_cap_mb === 0 ? " selected" : ""}>Auto (${TIERS[real]})</option>`;
+  for (let t = real - 1; t >= 0; t--) opts += `<option value="${t}"${c.vram_cap_mb !== 0 && chosen === t ? " selected" : ""}>${TIERS[t]}</option>`;
+  const maxGb = Math.max(2, Math.floor((vram + 512) / 1024));
+  const gb = c.vram_cap_mb === 0 ? maxGb : Math.min(maxGb, Math.max(2, Math.floor((c.vram_cap_mb + 512) / 1024)));
+  const keepLabel = (d) => (d === 1 ? "1 day" : `${d} days`);
+  const keep = [1, 7, 30, 90].map((d) => `<option value="${d}"${c.keep_activity_days === d ? " selected" : ""}>${keepLabel(d)}</option>`).join("");
+  const me = S.me || {};
+  const tag = me.tag ? ` Your tag #${esc(me.tag)} shows beside it.` : "";
+  const askHint = tierOfMb(effective) < 2 ? "Needs Mid GPU or better, so this computer won't be asked yet" : "While squeezing, write answers for Ask the archive";
+
+  cols.innerHTML = `
+  <div>
+    <h2>What I squeeze</h2>
+    <div class="card rows" id="s-squeeze"></div>
+    <h2>When to squeeze</h2>
+    <div class="card rows">
+      ${row("Start when this computer is idle", "After 10 minutes idle. Stops when you're back.", sw("start_when_idle", c.start_when_idle))}
+      ${row("Pause on battery", "Picks up again when you plug in", sw("pause_on_battery", c.pause_on_battery))}
+      ${onWindows() ? row("Pause for games", "And other full-screen apps", sw("pause_for_games", c.pause_for_games)) : ""}
+    </div>
+    <h2>GPU</h2>
+    <div class="card rows">
+      ${row("Tier", hint, `<select class="field" id="s-tier" aria-label="Tier">${opts}</select>`)}
+      <div class="row stack">
+        <div class="line"><div class="t" style="flex:1">GPU memory it may use</div><span class="gb" id="s-gb-label">${gb} of ${maxGb} GB</span></div>
+        <input type="range" id="s-gb" min="2" max="${maxGb}" step="1" value="${gb}" aria-label="GPU memory it may use, in GB">
+        <div class="h" id="s-gb-note"></div>
+      </div>
+    </div>
+    <h2>Help</h2>
+    <div class="card rows">
+      ${row("How The Squeeze works", "What the app does, in four short steps", `<button class="btn hot" type="button" data-go="guide">Open the guide</button>`)}
+    </div>
+  </div>
+  <div>
+    <h2>Leaderboard</h2>
+    <div class="card rows">
+      <div class="row stack">
+        <div><div class="t">Your name on the leaderboard</div><div class="h">Public, so not your real name.${tag}</div></div>
+        <div class="line"><input class="field" id="s-name" style="flex:1;min-width:0" maxlength="20" placeholder="3 to 20 letters, numbers or _" spellcheck="false" value="${esc(me.username || "")}"><button class="btn hot" id="s-name-save" type="button" disabled>Save</button></div>
+        <div class="msg" id="s-name-msg" role="status"></div>
+      </div>
+    </div>
+    <h2>Ask answers and Ollama</h2>
+    <div class="card rows">
+      ${row("Answer Ask questions", askHint, sw("answer_ask", c.answer_ask))}
+      ${row("Start Ollama if it isn't running", "Otherwise The Squeeze waits for it", sw("start_ollama", c.start_ollama))}
+      ${row("Address", "Empty uses this computer's own", `<input class="field mono" id="s-ollama" placeholder="http://localhost:11434" spellcheck="false" value="${esc(c.ollama || "")}">`)}
+    </div>
+    <h2>Activity</h2>
+    <div class="card rows">
+      ${row("Keep activity for", "Kept on this computer only", `<button class="btn" type="button" id="s-clear">Clear now</button><select class="field" id="s-keep" aria-label="Keep activity for">${keep}</select>`)}
+    </div>
+  </div>`;
+  gbNote();
+  squeezeSig = "";
+  renderSqueeze();
+  settingsBuilt = true;
+  settingsSig = hardwareSig();
+  updateSettings();
+}
+
+// ---------- What I squeeze: archive work, and member work once its one-time download is here ----------
+let squeezeSig = "";
+let confirmKind = null;          // a kind waiting for "Download" after its switch was turned on
+const gbOf = (bytes) => { const gb = bytes / 1e9; return gb >= 10 ? `${Math.round(gb)} GB` : gb >= 0.95 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`; };
+const SQUEEZE_KEY = { image: "squeeze_images", upscale: "squeeze_upscale" };
+
+function kindRow(k, c) {
+  const on = !!c[SQUEEZE_KEY[k.name]];
+  const inst = k.install;
+  const off = (hint) => `<div class="row off"><div class="txt"><div class="t">${esc(k.label)}</div><div class="h">${esc(hint)}</div></div><label class="switch"><input type="checkbox" disabled aria-label="${esc(k.label)}"><span></span></label></div>`;
+  if (!k.possible) return off(k.why || "Not on this computer");
+  const box = (checked) => `<label class="switch"><input type="checkbox" data-kind="${k.name}"${checked ? " checked" : ""} aria-label="${esc(k.label)}"><span></span></label>`;
+  if (inst && inst.running) {
+    const pct = inst.total ? Math.min(100, (inst.done / inst.total) * 100) : 0;
+    return `<div class="row stack"><div class="line"><div class="txt"><div class="t">${esc(k.label)}</div>
+        <div class="h">Downloading ${gbOf(inst.done)} of ${gbOf(inst.total)}. You can keep squeezing.</div></div>
+        <button class="btn" type="button" data-cancel="${k.name}">Cancel</button></div>
+      <div class="dl" role="progressbar" aria-label="${esc(k.label)} download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
+  }
+  if (confirmKind === k.name && !k.ready) {
+    return `<div class="row stack"><div class="line"><div class="txt"><div class="t">${esc(k.label)}</div>
+        <div class="h">Downloads ${gbOf(k.missing)} once: ${esc(k.model)} and the ${esc(k.program)}. Each file is checked before it's used.</div></div>${box(true)}</div>
+      <div class="line"><button class="btn hot" type="button" data-download="${k.name}">Download ${gbOf(k.missing)}</button><button class="btn" type="button" data-notnow="${k.name}">Not now</button></div></div>`;
+  }
+  if (k.ready) {
+    const does = k.name === "image" ? "Makes pictures" : "Upscales pictures";
+    const hint = on ? `${esc(k.model)}. ${does} for members when there's no archive work${k.hub_open ? "" : " (not open yet)"}`
+      : `${esc(k.model)} is downloaded`;
+    const remove = on ? "" : `<button class="link-btn quiet" type="button" data-remove="${k.name}">Remove (${gbOf(k.total)})</button>`;
+    return `<div class="row"><div class="txt"><div class="t">${esc(k.label)}</div><div class="h">${hint}</div></div>${remove}${box(on)}</div>`;
+  }
+  const err = inst && inst.error ? `The download stopped: ${esc(inst.error)}. Turn it on to pick up where it left off.` : "";
+  return `<div class="row"><div class="txt"><div class="t">${esc(k.label)}</div>
+      <div class="h${err ? " err" : ""}">${err || `One-time download: ${gbOf(k.missing)}`}</div></div>${box(false)}</div>`;
+}
+
+function renderSqueeze() {
+  const el = $("#s-squeeze"); const c = cfg();
+  if (!el || !c) return;
+  const member = (S && S.member) || [];
+  const sig = JSON.stringify([member, c.squeeze_archive, c.squeeze_images, c.squeeze_upscale, confirmKind]);
+  if (sig === squeezeSig) return;
+  squeezeSig = sig;
+  const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset : null;
+  el.innerHTML = row("Archive", "Reading and checking for the Tang Gang Life Archive", sw("squeeze_archive", c.squeeze_archive !== false))
+    + member.map((k) => kindRow(k, c)).join("");
+  // Keep the keyboard where it was across redraws.
+  if (focused) {
+    const key = Object.keys(focused)[0];
+    const again = key && el.querySelector(`[data-${key.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase())}="${focused[key]}"]`);
+    if (again) again.focus();
+  }
+}
+
+function gbNote() {
+  const c = cfg(); if (!c) return;
+  const r = $("#s-gb"); if (!r) return;
+  const pct = r.max > r.min ? ((r.value - r.min) / (r.max - r.min)) * 100 : 100;
+  r.style.setProperty("--fill", `${pct}%`);
+  const t = tierOfMb(c.vram_cap_mb === 0 ? S.vram_mb || 0 : c.vram_cap_mb);
+  $("#s-gb-note").textContent = t === 0 ? "At this size no model fits, so this computer does link checks."
+    : t === 1 ? "At this size this computer reads the text in pictures." : "Less memory can mean a lower tier and lighter work.";
+}
+
+// What the Settings page shows that can arrive after it opens: the graphics card, the tier, the leaderboard tag.
+function hardwareSig() { return [S.vram_mb, S.gpu, S.tier, S.me && S.me.tag, !!S.config].join("|"); }
+
+function updateSettings() {
+  if (!settingsBuilt) return;
+  renderSqueeze();
+  const typing = document.activeElement && document.activeElement.matches("#settings input[type=text], #settings input:not([type]), #settings select");
+  if (hardwareSig() !== settingsSig && !typing) {
+    const y = $("#settings").scrollTop;
+    buildSettings();
+    $("#settings").scrollTop = y;
+    return;
+  }
+  const name = $("#s-name");
+  if (!name) return;
+  const current = (S.me && S.me.username) || "";
+  $("#s-name-save").disabled = name.value.trim() === current;
+  const m = S.name_msg, msg = $("#s-name-msg");
+  msg.textContent = m ? m[1] : "";
+  msg.className = "msg" + (m && m[0] ? " ok" : "");
+}
+
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (!t.closest("#settings")) return;
+  if (t.matches(".switch input[data-kind]")) {
+    const k = ((S && S.member) || []).find((x) => x.name === t.dataset.kind);
+    if (!k) return;
+    if (t.checked && !k.ready) { confirmKind = k.name; renderSqueeze(); return; }   // size first, then Download
+    confirmKind = null;
+    cfg()[SQUEEZE_KEY[k.name]] = t.checked;
+    send("kind", { kind: k.name, on: t.checked });
+    renderSqueeze();
+    return;
+  }
+  if (t.matches(".switch input")) {
+    const key = t.dataset.key;
+    if (key === "squeeze_archive") saveConfig({ squeeze_archive: t.checked }, true);
+    else if (key === "start_when_idle") saveConfig({ start_when_idle: t.checked, idle_only: t.checked, idle_minutes: 10 });
+    else saveConfig({ [key]: t.checked });
+  } else if (t.id === "s-tier") {
+    saveConfig({ vram_cap_mb: t.value === "auto" ? 0 : CAPS[+t.value] }, true);
+    buildSettings();
+  } else if (t.id === "s-gb") {
+    const max = +t.max, gb = +t.value;
+    saveConfig({ vram_cap_mb: gb >= max ? 0 : gb * 1024 }, true);
+    buildSettings();
+  } else if (t.id === "s-keep") {
+    saveConfig({ keep_activity_days: +t.value });
+  } else if (t.id === "s-ollama") {
+    saveConfig({ ollama: t.value.trim() });
+  }
+});
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t.id === "s-gb") {
+    const max = +t.max;
+    $("#s-gb-label").textContent = `${t.value} of ${max} GB`;
+    const pct = max > +t.min ? ((t.value - t.min) / (max - t.min)) * 100 : 100;
+    t.style.setProperty("--fill", `${pct}%`);
+  } else if (t.id === "s-name") updateSettings();
+  else if (t.id === "code") {
+    $("#btn-join").disabled = t.value.trim().length < 6;
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.id === "s-name" && e.key === "Enter" && !$("#s-name-save").disabled) $("#s-name-save").click();
+  if (e.target.id === "s-ollama" && e.key === "Enter") e.target.blur();
+});
+
+// ---------- views ----------
+function setView(v) {
+  if (S && S.state === "join" && v === "settings") v = "main";
+  const changed = v !== view;
+  view = v;
+  app.dataset.view = v;
+  const join = S && S.state === "join";
+  const main = v === "main", guide = v === "guide", settings = v === "settings";
+  $("#stage").hidden = settings;
+  $("#words-main").hidden = !main || join;
+  $("#words-join").hidden = !main || !join;
+  $("#words-guide").hidden = !guide;
+  $("#counter").hidden = !main || join;
+  $("#join").hidden = !main || !join;
+  $("#guide-nav").hidden = !guide;
+  $("#standing").hidden = !main || join;
+  if (!guide) $("#fine").textContent = join ? "Anonymous · reaches out only, never in" : "Closing this window stops squeezing";
+  $("#rail-main").hidden = !main || join;
+  $("#rail-join").hidden = !main || !join;
+  $("#rail-guide").hidden = !guide;
+  $("#settings").hidden = !settings;
+  $("#btn-settings").hidden = !main || join;
+  $("#btn-guide").hidden = !main;
+  $("#btn-skip").hidden = !guide || !guideFull;
+  $("#chip").hidden = join;
+  if (guide && changed) renderGuide(true);
+  if (settings && changed) buildSettings();
+  if (!settings) settingsBuilt = false;
+  syncPress();
+  requestAnimationFrame(fitPress);
+}
+
+window.squeeze = {
+  render(state) {
+    const first = !S;
+    const prevState = S && S.state;
+    S = state;
+    themePref = (S.config && S.config.theme) || "";
+    applyTheme();
+    let target = view;
+    if (first) {
+      const tv = S.test && S.test.view;
+      if (tv === "settings") target = "settings";
+      else if (tv === "guide") { target = "guide"; guideFull = !!S.test.step; step = Math.min(GUIDE.length, Math.max(1, (S.test.step || 1))) - 1; }
+      else if (tv) target = "main";
+      else target = S.guide_seen ? "main" : "guide";
+    }
+    app.dataset.state = S.state;
+    $("#chip-text").textContent = S.session_done > 0 ? `${chipWord(S.state)} · ${S.session_done} this session` : chipWord(S.state);
+    setView(target);
+    if (S.state === "join") {
+      const err = S.failed || "";
+      $("#join-error").textContent = err;
+      $("#menu-step").textContent = MENU_STEP[S.os] || MENU_STEP.windows;
+      $("#installed-note").hidden = !S.installed_note;
+      $("#installed-note").textContent = S.installed_note || "";
+      if (prevState !== "join") $("#btn-join").disabled = $("#code").value.trim().length < 6;
+    } else {
+      renderMain();
+      renderRail();
+    }
+    if (view === "guide") renderGuide(false);
+    if (view === "settings") updateSettings();
+    const done = S.session_done || 0;
+    if (lastDone != null && done > lastDone) burst();
+    lastDone = done;
+    syncPress();
+    fitPress();
+    document.body.dataset.ready = "1";
+  },
+};
+
+// ---------- input ----------
+document.addEventListener("click", (e) => {
+  const tip = e.target.closest(".tip");
+  $$(".tip.open").forEach((t) => { if (t !== tip) t.classList.toggle("open", false); });
+  if (tip) { tip.classList.toggle("open"); return; }
+  const a = e.target.closest("a[data-open], a[href^='http']");
+  if (a) { e.preventDefault(); send("open", { url: a.href }); return; }
+  const go = e.target.closest("[data-go]");
+  if (go) { if (go.dataset.go === "guide") openGuide(); else setView(go.dataset.go); return; }
+  const st = e.target.closest("[data-step]");
+  if (st) { guideGo(+st.dataset.step); return; }
+  // What I squeeze: Download, Not now, Cancel, Remove.
+  const b = e.target.closest("[data-download], [data-notnow], [data-cancel], [data-remove]");
+  if (b) {
+    const d = b.dataset, c = cfg();
+    if (d.download) { confirmKind = null; c[SQUEEZE_KEY[d.download]] = true; send("kind", { kind: d.download, on: true }); }
+    else if (d.notnow) confirmKind = null;
+    else if (d.cancel) { c[SQUEEZE_KEY[d.cancel]] = false; send("kind", { kind: d.cancel, on: false }); }
+    else if (d.remove) send("remove_kind", { kind: d.remove });
+    squeezeSig = ""; renderSqueeze();
+    return;
+  }
+  const id = e.target.closest("button") && e.target.closest("button").id;
+  switch (id) {
+    case "btn-go": {
+      const act = e.target.closest("button").dataset.act;
+      if (act === "start" && S.config && S.config.paused) saveConfig({ paused: false });
+      send(act);
+      break;
+    }
+    case "btn-guide": openGuide(); break;
+    case "btn-settings": setView("settings"); break;
+    case "btn-skip": closeGuide(); break;
+    case "settings-back": setView("main"); break;
+    case "guide-next": guideGo(step + 1); break;
+    case "guide-back": guideGo(step - 1); break;
+    case "s-clear": send("clear_activity"); break;
+    case "s-name-save": send("name", { name: $("#s-name").value.trim() }); break;
+  }
+  const th = e.target.closest(".theme button");
+  if (th) saveConfig({ theme: th.dataset.theme });
+});
+
+$("#join").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const code = $("#code").value.trim();
+  if (code.length < 6) return;
+  send("join", { code });
+});
+
+document.addEventListener("keydown", (e) => {
+  if (view === "guide" && !e.target.closest("input, select, textarea")) {
+    if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); guideGo(step + 1); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); guideGo(step - 1); }
+    else if (e.key === "Escape") { e.preventDefault(); closeGuide(); }
+  } else if (view === "settings" && e.key === "Escape") setView("main");
+});
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
+
+// ---------- start ----------
+if (window.ipc && window.ipc.postMessage) send("ready");
+else { const s = document.createElement("script"); s.src = "mock.js"; document.body.append(s); }
+})();

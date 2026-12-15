@@ -1,0 +1,106 @@
+# What the Squeeze does on your computer
+
+Everything the app reaches, writes and starts, so you can check it before you install it. If the code ever does
+something this page doesn't list, that's a bug: please [report it](SECURITY.md).
+
+Nothing runs until you press **Start**. Closing the window stops squeezing, including any picture job in progress.
+(Ollama, if the app started it, keeps running like it does after you open it yourself.)
+
+## What it connects to
+
+The app only makes outgoing connections. It never listens for incoming ones, so nothing on the internet or your
+network can connect to it.
+
+| Where | When | Why |
+|---|---|---|
+| The hub, `https://gpu.tanggang.life` | While the app is open | Join, check in, fetch work and hand in results |
+| Ollama on this computer (`127.0.0.1:11434`, or the address in Settings or `OLLAMA_HOST`) | While squeezing | Runs the AI jobs |
+| `ollama.com` | Only if Ollama is missing and you agree to install it | Downloads Ollama's official installer |
+| `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |
+| Public `https://` websites | Link-check jobs (any computer, including CPU-only) | One `HEAD` request to see whether an archived link still works |
+
+**The hub.** The app talks to these hub addresses, all over HTTPS with your key:
+
+- `POST /v1/register` once, when you join with a code
+- `GET /v1/me`, `POST /v1/me/name` for your stats and your optional leaderboard name
+- `GET /v1/needs` for the models your tier uses
+- `POST /v1/jobs/next`, then `GET /v1/jobs/{id}/input`, `GET /v1/media/{id}`, `POST /v1/jobs/{id}/heartbeat` and `POST /v1/jobs/{id}/result` to do a job
+- `GET /v1/runner/catalog` for the list of pinned picture models
+- One WebSocket, `wss://…/v1/lane`, for "Ask the archive" questions while you squeeze
+
+What it sends about your computer: the graphics card's name, memory and type (CUDA, ROCm, Metal, Vulkan or
+none), the processor's thread count, the amount of memory, the operating system, and the names of the Ollama
+models you have. It never sends your files,
+your username, your IP address on purpose (the hub sees it, like any website does), or what's on your screen.
+
+**Link checks.** Before a link check, the app looks up the website's address and refuses it unless every address
+is public. It never checks your own computer, your home network, link-local addresses, or Tailscale and other
+carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sends only a `HEAD` request.
+
+## What it does with AI jobs
+
+- **Archive work and Ask answers** go to your own Ollama as a plain chat with a model already on this computer.
+  The app builds that request from an allow-list, so the hub can't ask Ollama for anything else, such as tools,
+  other models or settings. The job's text, pictures and the answer stay in memory and are never shown or saved.
+- **When you press Start**, the app asks Ollama to download the models the hub lists for your graphics card
+  (about 6.6 GB on most cards, once).
+- **Pictures and upscaling** (off until you switch them on) run two open-source programs, pinned by SHA-256 in
+  [`src/runner.rs`](src/runner.rs): [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
+  (`sd-cli`) and [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (`realesrgan-ncnn-vulkan`). Each file is
+  checked against its pin before it runs, and model files must come from Hugging Face or GitHub. A job's input
+  and result pass through a temporary folder and are deleted when the job ends.
+
+## What it writes
+
+| Folder | Windows | macOS | Linux |
+|---|---|---|---|
+| Settings | `%APPDATA%\TangGangSqueeze` | `~/Library/Application Support/TangGangSqueeze` | `~/.config/TangGangSqueeze` |
+| Downloads for Pictures and Upscaling | `%LOCALAPPDATA%\TangGangSqueeze` | `~/Library/Application Support/TangGangSqueeze/work` | `~/.local/share/TangGangSqueeze` |
+
+- **Settings folder:** `config.json` (hub address, your key, name, limits and switches), `activity.json` (when
+  work ran, kept 7 days by default, never sent anywhere), `guide-seen`, `window.lock` (macOS and Linux) and
+  `webview/` (the window's own browser data).
+- **Downloads folder:** `runners/`, `models/`, `downloads/` and `catalog.json`. Empty unless you switch on
+  Pictures or Upscaling.
+- **Temporary folder:** one `squeeze-j…` folder per picture job, deleted when the job ends (and swept on the next
+  start). While installing Ollama, its installer is downloaded there and deleted afterwards.
+- **Windows:** the first time it opens, the app copies itself to `%LOCALAPPDATA%\Programs\TangGangSqueeze` and
+  adds "The Squeeze" to the Start menu and the desktop.
+- **Linux:** it adds `~/.local/share/applications/life.tanggang.squeeze.desktop` and its icon to your app menu.
+- **Ollama** keeps the models it downloads in its own folder, as it does for any other app.
+
+`SQUEEZE_CONFIG_DIR` and `SQUEEZE_DATA_DIR` move the two folders; `SQUEEZE_NO_INSTALL=1` skips the Start menu or
+app menu step.
+
+## What it starts
+
+- **Ollama**, if it isn't running and "Start Ollama if it isn't running" is on. If Ollama is missing, the app
+  asks first, then runs Ollama's official installer, only after Windows confirms it is signed by Ollama or
+  macOS confirms Apple's notarization. On Linux it runs `ollama.com/install.sh`, which asks for your password.
+- **Small system tools** that read your hardware and whether you're busy: `nvidia-smi`, `rocm-smi`, PowerShell
+  (Windows), `sysctl`, `ioreg` and `pmset` (macOS), `xprintidle` and `date` (Linux).
+- **`sd-cli` and `realesrgan-ncnn-vulkan`**, only for picture jobs you switched on, at low priority, one job at a time.
+- **Your web browser**, when you click a link in the window.
+
+## What's on by default, and how to turn it off
+
+| Setting | Default | Where to change it |
+|---|---|---|
+| Archive work | **On** | Settings → What I squeeze → Archive |
+| Answer Ask questions (Mid GPU and up) | **On** | Settings → Answer Ask questions |
+| Start Ollama if it isn't running | **On** | Settings |
+| Pause on battery, pause for games | **On** | Settings |
+| Pictures, Upscaling | Off | Settings → What I squeeze |
+| Start when this computer is idle | Off | Settings |
+
+Without the window (servers), edit `config.json`: `"answer_ask": false`, `"squeeze_archive": false`. Run
+`squeeze pause` to stop taking work.
+
+## Uninstall
+
+1. Close the window.
+2. Delete the app: on Windows, `%LOCALAPPDATA%\Programs\TangGangSqueeze` and the two "The Squeeze" shortcuts;
+   on macOS, drag The Squeeze to the Trash; on Linux, the `squeeze` file and the `.desktop` entry above.
+3. Delete the settings and downloads folders listed under [What it writes](#what-it-writes).
+4. Ollama is a separate app. Uninstall it the usual way if you don't use it for anything else, or remove just
+   the models with `ollama rm <model>`.

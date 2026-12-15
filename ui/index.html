@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Squeeze</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
+  <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h13M13 6.5 18.5 12 13 17.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></g><g fill="currentColor"><circle cx="15" cy="7" r="2.6"/><circle cx="8.5" cy="12" r="2.6"/><circle cx="13.5" cy="17" r="2.6"/></g></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.3" fill="currentColor"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 3.5v3M14 3.5v3M10 17.5v3M14 17.5v3M3.5 10h3M3.5 14h3M17.5 10h3M17.5 14h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="15.5" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5.5" width="4" height="13" rx="1.5" fill="currentColor"/><rect x="13.5" y="5.5" width="4" height="13" rx="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5 21 19.5H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17" r="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="7.5" cy="12" r="4.2" fill="currentColor"/><circle cx="17" cy="12" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3.5c3.6 4.6 6 7.9 6 10.6a6 6 0 0 1-12 0c0-2.7 2.4-6 6-10.6z" fill="currentColor"/></symbol>
+</svg>
+
+<div class="app" id="app" data-view="main" data-state="ready">
+  <header class="bar">
+    <div class="brand">
+      <div class="mark" aria-hidden="true"><svg id="mark" viewBox="0 0 80 80"><g transform="translate(40 40)"><g class="m-pop" id="m-pop"><g transform="translate(-30.4 -32.3) scale(.95)"><path d="M32 1.5C32 1.5 9.5 23 9.5 40.5A22.5 22.5 0 0 0 54.5 40.5C54.5 23 32 1.5 32 1.5Z" fill="#ff7d1c"/><path d="M34.34 43.05L48.95 43.05A17 17 0 0 1 41.64 55.70Z" fill="#fff"/><path class="m-lit" d="M32.00 44.40L39.30 57.05A17 17 0 0 1 24.70 57.05Z" fill="#ffc93c"/><path d="M29.66 43.05L22.36 55.70A17 17 0 0 1 15.05 43.05Z" fill="#fff"/></g></g></g></svg></div>
+      <div class="brand-words">
+        <div class="wordmark">The Squeeze</div>
+        <div class="strap">the Tang Gang's pool</div>
+      </div>
+    </div>
+    <div class="bar-right">
+      <div class="chip" id="chip" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="chip-text">Ready</span></div>
+      <button class="ghost" id="btn-guide" type="button"><svg><use href="#i-info"/></svg>How it works</button>
+      <button class="ghost" id="btn-settings" type="button"><svg><use href="#i-sliders"/></svg>Settings</button>
+      <button class="ghost" id="btn-skip" type="button" hidden>Skip the guide</button>
+    </div>
+  </header>
+
+  <main class="body">
+    <!-- Left: the stage. The press is an animated SVG scene; the words and the counter sit on the orange. -->
+    <section class="stage" id="stage" aria-label="What this computer is doing">
+      <div class="press">
+        <svg class="scene" id="scene" viewBox="38 160 530 272" preserveAspectRatio="xMidYMax meet" data-mode="0" aria-hidden="true">
+          <defs>
+            <radialGradient id="g-rind" gradientUnits="userSpaceOnUse" cx="-16" cy="-18" r="77"><stop offset="0" stop-color="#ffc070"/><stop offset=".55" stop-color="#ffa23c"/><stop offset="1" stop-color="#f5891e"/></radialGradient>
+            <radialGradient id="g-dome" gradientUnits="userSpaceOnUse" cx="-36" cy="-70" r="141"><stop offset="0" stop-color="#ffc070"/><stop offset=".55" stop-color="#ffa23c"/><stop offset="1" stop-color="#f5891e"/></radialGradient>
+            <linearGradient id="g-juice" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="110"><stop offset="0" stop-color="#ffc845"/><stop offset="1" stop-color="#ffae2b"/></linearGradient>
+            <path id="p-dome" d="M-100 0C-100 -58 -56 -104 0 -104C56 -104 100 -58 100 0Z"/>
+            <clipPath id="c-dome"><use href="#p-dome"/></clipPath>
+            <path id="p-reamer" d="M-54 4Q-59 4 -56.3 .2L-8 -73Q0 -86 8 -73L56.3 .2Q59 4 54 4Z"/>
+            <clipPath id="c-reamer"><use href="#p-reamer"/></clipPath>
+            <path id="p-glass" d="M-51 -104L51 -104Q54 -104 53.7 -101L45.9 -11Q45 0 34 0L-34 0Q-45 0 -45.9 -11L-53.7 -101Q-54 -104 -51 -104Z"/>
+            <clipPath id="c-glass"><path d="M-52 -102L52 -102L44 -12Q43 -2 33 -2L-33 -2Q-43 -2 -44 -12Z"/></clipPath>
+            <g id="orange">
+              <rect x="-3" y="-51" width="6" height="12" rx="3" fill="#111114"/>
+              <circle r="44" fill="url(#g-rind)" stroke="#111114" stroke-width="4"/>
+              <g fill="#ee8420"><ellipse cx="14" cy="10" rx="2.5" ry="2"/><ellipse cx="-6" cy="22" rx="2.5" ry="2"/><circle cx="24" cy="-12" r="2"/></g>
+              <ellipse cx="-15" cy="-17" rx="8.5" ry="5" transform="rotate(-34.4 -15 -17)" fill="#fff" fill-opacity=".7"/>
+              <ellipse cx="13" cy="-47" rx="14" ry="6.5" transform="rotate(-28.6 13 -47)" fill="#2fa24f" stroke="#111114" stroke-width="3"/>
+            </g>
+          </defs>
+          <g class="wheel-at" transform="translate(476 96)"><g class="wheel"><g fill="none" stroke="#e96c12" stroke-width="4"><circle r="226"/><circle r="192"/><circle r="22"/></g><g fill="#e96c12"><rect x="-2" y="-188" width="4" height="376" transform="rotate(0)"/><rect x="-2" y="-188" width="4" height="376" transform="rotate(45)"/><rect x="-2" y="-188" width="4" height="376" transform="rotate(90)"/><rect x="-2" y="-188" width="4" height="376" transform="rotate(135)"/></g></g></g>
+          <ellipse cx="484" cy="419" rx="60" ry="5" fill="#e96c12"/>
+          <ellipse cx="250" cy="422" rx="118" ry="6.5" fill="#e96c12"/>
+          <g transform="translate(0 418)"><g class="o o-c"><g class="sh"><ellipse cy="2" rx="40" ry="5" fill="#e96c12"/><g transform="translate(0 -44)"><g class="hop"><g class="roll"><use href="#orange"/></g></g></g></g></g><g class="o o-b"><g class="sh"><ellipse cy="2" rx="40" ry="5" fill="#e96c12"/><g transform="translate(0 -44)"><g class="hop"><g class="roll"><use href="#orange"/></g></g></g></g></g><g class="o o-a"><g class="sh"><ellipse cy="2" rx="40" ry="5" fill="#e96c12"/><g transform="translate(0 -44)"><g class="hop"><g class="roll"><use href="#orange"/></g></g></g></g></g></g>
+          <rect x="150" y="405" width="200" height="16" rx="8" fill="#111114"/>
+          <rect x="170" y="329" width="160" height="82" rx="24" fill="#26262c" stroke="#111114" stroke-width="4"/>
+          <rect x="194" y="339" width="112" height="6" rx="3" fill="#fff" fill-opacity=".15"/>
+          <circle class="light" cx="250" cy="384" r="7.5" stroke="#000" stroke-width="2.5"/>
+          <path d="M346 292L407 296L407 306L342 316Z" fill="#f4f4f6" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
+          <path d="M140 284L360 284Q364 284 362 288L342 321Q336 332 322 332L178 332Q164 332 158 321L138 288Q136 284 140 284Z" fill="#e4e4e8" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
+          <ellipse class="pool" cx="250" cy="297" rx="95" ry="6" fill="#ffc23d"/>
+          <rect x="131" y="279" width="238" height="12" rx="6" fill="#f4f4f6" stroke="#111114" stroke-width="4"/>
+          <g transform="translate(250 284)">
+            <use href="#p-reamer" fill="#fff"/>
+            <g clip-path="url(#c-reamer)"><g class="ridges" fill="#d4d4da"><rect x="-90" y="-105" width="4" height="110"/><rect x="-68" y="-105" width="4" height="110"/><rect x="-46" y="-105" width="4" height="110"/><rect x="-24" y="-105" width="4" height="110"/><rect x="-2" y="-105" width="4" height="110"/><rect x="20" y="-105" width="4" height="110"/><rect x="42" y="-105" width="4" height="110"/><rect x="64" y="-105" width="4" height="110"/><rect x="86" y="-105" width="4" height="110"/><rect x="108" y="-105" width="4" height="110"/><rect x="130" y="-105" width="4" height="110"/><rect x="152" y="-105" width="4" height="110"/><rect x="174" y="-105" width="4" height="110"/></g></g>
+            <use href="#p-reamer" fill="none" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
+          </g>
+          <g class="stream" fill="none" stroke-linecap="round">
+            <path class="s-ink" d="M404 301C447.5 307.6 470.9 338 480 381" pathLength="1" stroke="#111114" stroke-width="14"/>
+            <path class="s-juice" d="M404 301C447.5 307.6 470.9 338 480 381" pathLength="1" stroke="#ffc23d" stroke-width="7"/>
+            <path class="s-glint" d="M404 301C447.5 307.6 470.9 338 480 381" stroke="#fff1c2" stroke-width="2.5" stroke-dasharray="9 15"/>
+          </g>
+          <g transform="translate(484 414)">
+            <use href="#p-glass" fill="#fff" fill-opacity=".35"/>
+            <g transform="translate(16 -80) rotate(11.46)"><rect x="-6" y="-75" width="12" height="150" rx="5" fill="#fff" stroke="#111114" stroke-width="3.5"/><g fill="#ff7d1c"><rect x="-5.5" y="-64.5" width="11" height="9"/><rect x="-5.5" y="-40.5" width="11" height="9"/><rect x="-5.5" y="-16.5" width="11" height="9"/><rect x="-5.5" y="7.5" width="11" height="9"/><rect x="-5.5" y="31.5" width="11" height="9"/><rect x="-5.5" y="55.5" width="11" height="9"/></g></g>
+            <g clip-path="url(#c-glass)"><g class="level" id="level">
+              <rect x="-60" y="0" width="120" height="140" fill="url(#g-juice)"/>
+              <g class="pulp" fill="#ffe08a"><circle cx="-26" cy="14" r="2.5"/><circle cx="8" cy="24" r="2"/><circle cx="28" cy="40" r="2.5"/><circle cx="-10" cy="54" r="2"/><circle cx="-26" cy="74" r="2.5"/><circle cx="8" cy="84" r="2"/><circle cx="28" cy="100" r="2.5"/><circle cx="-10" cy="114" r="2"/><circle cx="-26" cy="134" r="2.5"/><circle cx="8" cy="144" r="2"/><circle cx="28" cy="160" r="2.5"/><circle cx="-10" cy="174" r="2"/></g>
+              <rect x="-60" y="-1.75" width="120" height="3.5" fill="#111114"/>
+              <ellipse class="splash" id="splash" rx="43" ry="7" fill="none" stroke="#fff" stroke-width="3" opacity="0"/>
+            </g></g>
+            <path d="M-38 -88L-32 -20" stroke="#fff" stroke-opacity=".8" stroke-width="5" stroke-linecap="round"/>
+            <use href="#p-glass" fill="none" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
+          </g>
+          <g transform="translate(250 272)"><g class="half"><g class="bob"><g class="twist" id="twist">
+            <rect x="-98" y="9.5" width="196" height="9" rx="4" fill="#ffb45e" stroke="#111114" stroke-width="3.5"/>
+            <rect x="-105" y="0" width="210" height="10" rx="5" fill="#fff" stroke="#111114" stroke-width="3.5"/>
+            <use href="#p-dome" fill="url(#g-dome)"/>
+            <g clip-path="url(#c-dome)"><g class="pores" fill="#ee8420"><ellipse cx="-160" cy="-30" rx="3.5" ry="2.5"/><ellipse cx="-120" cy="-64" rx="3" ry="2.5"/><ellipse cx="-80" cy="-36" rx="3.5" ry="2.5"/><ellipse cx="-40" cy="-80" rx="3" ry="2.5"/><ellipse cx="0" cy="-30" rx="3.5" ry="2.5"/><ellipse cx="40" cy="-64" rx="3" ry="2.5"/><ellipse cx="80" cy="-36" rx="3.5" ry="2.5"/><ellipse cx="120" cy="-80" rx="3" ry="2.5"/><ellipse cx="160" cy="-30" rx="3.5" ry="2.5"/><ellipse cx="200" cy="-64" rx="3" ry="2.5"/><ellipse cx="240" cy="-36" rx="3.5" ry="2.5"/><ellipse cx="280" cy="-80" rx="3" ry="2.5"/></g></g>
+            <path d="M-74 -26C-65 -46.1 -51.8 -85.5 -30 -82" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="7" stroke-linecap="round"/>
+            <use href="#p-dome" fill="none" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
+          </g></g></g></g>
+          <g class="spray" id="spray" transform="translate(250 196)" opacity="0"><g class="drop"><ellipse rx="6.5" ry="8" fill="#ffc23d" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="5" ry="6" fill="#ffd86b" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="7" ry="8.5" fill="#ffc23d" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="5.5" ry="6.5" fill="#fff" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="7.5" ry="9" fill="#ffc23d" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="5" ry="6" fill="#ffd86b" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="6.5" ry="8" fill="#ffc23d" stroke="#111114" stroke-width="2.5"/></g></g>
+        </svg>
+        <div class="pop" id="pop" aria-hidden="true"><svg><use href="#i-drop"/></svg>+1 orange</div>
+      </div>
+
+      <div class="stage-top">
+        <div class="stage-words" id="words-main">
+          <h1 class="headline" id="headline">Ready</h1>
+          <p class="detail" id="detail"></p>
+          <div class="meter" id="meter" hidden><div class="meter-fill" id="meter-fill"></div></div>
+        </div>
+
+        <div class="stage-words" id="words-join" hidden>
+          <h1 class="headline">GM, juicer.</h1>
+          <p class="detail">Give this computer's spare power to the Tang Gang Life Archive.</p>
+        </div>
+
+        <div class="stage-words" id="words-guide" hidden>
+          <h1 class="headline guide-head" id="guide-head"></h1>
+          <p class="detail" id="guide-sum"></p>
+        </div>
+      </div>
+
+      <div class="stage-foot">
+        <div class="standing" id="standing"></div>
+
+        <!-- Main: the counter -->
+        <div class="counter" id="counter">
+          <div class="tallies">
+            <div class="tally"><span class="num" id="t-session">0</span><span class="lbl">this session</span></div>
+            <div class="tally"><span class="num" id="t-all">–</span><span class="lbl">all time</span></div>
+            <div class="tally"><span class="num" id="t-hours">–</span><span class="lbl">hours given</span></div>
+          </div>
+          <button class="go" id="btn-go" type="button"><svg><use href="#i-play"/></svg><span id="go-label">Start squeezing</span></button>
+        </div>
+
+        <!-- Join -->
+        <form class="counter join" id="join" hidden autocomplete="off">
+          <label class="join-label" for="code">Your join code</label>
+          <div class="join-row">
+            <input id="code" class="code" type="text" placeholder="SQZ-…" spellcheck="false" maxlength="40" aria-describedby="join-hint">
+            <button class="go" id="btn-join" type="submit" disabled><svg><use href="#i-play"/></svg><span>Join the Squeeze</span></button>
+          </div>
+          <div class="join-hint" id="join-hint">No code yet? <a href="https://gpu.tanggang.life/#join" data-open>Grab one at gpu.tanggang.life</a></div>
+          <div class="join-error" id="join-error" role="alert"></div>
+        </form>
+
+        <!-- Guide -->
+        <div class="counter guide-nav" id="guide-nav" hidden>
+          <button class="link-btn" id="guide-back" type="button"><svg><use href="#i-back"/></svg>Back</button>
+          <div class="guide-mid"><div class="steps" id="guide-dots" role="tablist" aria-label="Guide steps"></div><span class="guide-note" id="guide-count">Step 1 of 4</span></div>
+          <button class="go" id="guide-next" type="button"><span id="guide-next-label">Next</span><svg><use href="#i-next"/></svg></button>
+        </div>
+
+        <p class="fine" id="fine">Closing this window stops squeezing</p>
+      </div>
+    </section>
+
+    <!-- Right: this computer, its tier and what it runs, and its activity. -->
+    <section class="rail" id="rail-main">
+      <div class="rail-head">
+        <h2>This computer <button class="tip" type="button" aria-label="About tiers"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="tip-text" role="tooltip">The more memory your graphics card has, the higher your tier. You take every job at your tier and below. No card still checks links.</span></button></h2>
+        <div class="gpu" id="gpu" hidden><svg><use href="#i-chip"/></svg><span id="gpu-name"></span></div>
+      </div>
+      <div class="card tiers" id="tiers"><p class="muted">Checking which tier this computer is…</p></div>
+      <div class="rail-head activity-head">
+        <h2>Activity <button class="tip" type="button" aria-label="About activity"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="tip-text" role="tooltip">What this computer did, newest first. Filled dots are oranges. It never leaves this computer.</span></button></h2>
+        <div class="pill" id="today"></div>
+      </div>
+      <div class="card activity" id="activity" tabindex="0" aria-label="Activity, newest first"></div>
+      <footer class="foot"><span>Powered by Cloudflare</span><a href="https://gpu.tanggang.life/#help" data-open>Help</a></footer>
+    </section>
+
+    <section class="rail" id="rail-join" hidden>
+      <div class="rail-head"><h2>When you press Join</h2></div>
+      <ol class="card numbered">
+        <li><b>Ollama</b><span>If it isn't here yet, it gets installed. It's the free app that runs AI models on your own computer, about 2 GB.</span></li>
+        <li><b>The model</b><span>The archive's model comes down once, if your graphics card can run it: 6.6 GB on most cards, more on the biggest.</span></li>
+        <li><b>Ready to squeeze</b><span><span id="menu-step">The Squeeze adds itself to your Start menu.</span> It only works while you've pressed Start, and closing the window stops it.</span></li>
+      </ol>
+      <p class="muted note">Anonymous: the app only reaches out, to the Squeeze and to download Ollama and models. Nothing can reach in, and it never reads your files.</p>
+      <p class="muted note" id="installed-note" hidden></p>
+      <footer class="foot"><span>Powered by Cloudflare</span><a href="https://gpu.tanggang.life/#help" data-open>Help</a></footer>
+    </section>
+
+    <section class="rail" id="rail-guide" hidden>
+      <div class="rail-head"><h2 id="guide-title">What it is</h2><div class="pill" id="guide-pill" hidden></div></div>
+      <div class="guide-body" id="guide-body"></div>
+      <footer class="foot"><span>Powered by Cloudflare</span><a href="https://gpu.tanggang.life/#help" data-open>Help</a></footer>
+    </section>
+
+    <!-- Settings take the whole window. -->
+    <section class="settings" id="settings" hidden>
+      <div class="settings-inner">
+        <div class="settings-head">
+          <button class="link-btn" id="settings-back" type="button"><svg><use href="#i-back"/></svg>Back</button>
+          <h1>Settings</h1>
+          <span class="muted" id="version"></span>
+          <div class="theme" role="radiogroup" aria-label="Theme">
+            <span class="theme-label">Theme</span>
+            <button type="button" role="radio" data-theme="system">System</button>
+            <button type="button" role="radio" data-theme="light">Light</button>
+            <button type="button" role="radio" data-theme="dark">Dark</button>
+          </div>
+        </div>
+        <div class="settings-cols" id="settings-cols"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

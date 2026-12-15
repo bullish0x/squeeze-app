@@ -1,0 +1,9 @@
+target/
+tmp/
+
+# Impeccable working files (only surfaces, config and design are kept)
+.impeccable/*
+!.impeccable/surfaces/
+!.impeccable/config.json
+!.impeccable/design.json
+__pycache__/

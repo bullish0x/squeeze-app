@@ -1,0 +1,6 @@
+# The exact Rust release every build uses, so anyone can rebuild the same app from the same code.
+# packaging/*.sh pin the same version (SQUEEZE_TOOLCHAIN).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

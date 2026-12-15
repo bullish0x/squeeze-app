@@ -1,0 +1,10 @@
+# Weekly pull requests for updated Rust crates and GitHub Actions. Each one goes through CI and review like any change.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

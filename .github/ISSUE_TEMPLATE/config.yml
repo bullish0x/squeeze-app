@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/bullish0x/squeeze-app/security/advisories/new
+    about: Please don't open a public issue for security problems.
+  - name: Help with joining or your account
+    url: https://gpu.tanggang.life/#help
+    about: Join codes, the leaderboard and the hub live at gpu.tanggang.life.

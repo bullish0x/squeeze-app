@@ -1,0 +1,28 @@
+name: Something isn't working
+description: The app crashed, got stuck, or did something unexpected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Settings shows it at the bottom.
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes:
+      label: Computer
+      description: e.g. Windows 11, RTX 3070 8 GB
+    validations: { required: true }
+  - type: textarea
+    id: activity
+    attributes:
+      label: What Activity showed around then (optional)
+  - type: markdown
+    attributes:
+      value: "Security problems go through the Security tab instead, so they stay private. Please don't paste your join code or settings file here: they hold your key."
