@@ -8,4 +8,5 @@ The Squeeze is run by and for the Tang Gang. Be the kind of juicer people want t
 - No spam, shilling or scams, including token promotions in issues and pull requests.
 
 Maintainers may edit or remove comments, close issues and pull requests, and block people who break these rules.
-Report a problem privately through the repository's Security tab, or to a maintainer directly.
+Report a problem privately through the repository's Security tab (Report a vulnerability). There's no email
+address: GitHub's private reporting reaches the maintainers.

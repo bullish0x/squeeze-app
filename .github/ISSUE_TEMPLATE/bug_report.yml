@@ -2,6 +2,9 @@ name: Something isn't working
 description: The app crashed, got stuck, or did something unexpected.
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: "**Never paste your join code, your key (the `token` in config.json), your settings file, or logs that contain them.** Anyone who sees the key can squeeze as you. Security problems go through the Security tab instead, so they stay private."
   - type: textarea
     id: what
     attributes:
@@ -23,6 +26,3 @@ body:
     id: activity
     attributes:
       label: What Activity showed around then (optional)
-  - type: markdown
-    attributes:
-      value: "Security problems go through the Security tab instead, so they stay private. Please don't paste your join code or settings file here: they hold your key."

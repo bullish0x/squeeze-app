@@ -2,6 +2,9 @@ name: Idea or improvement
 description: Something the app could do better.
 labels: [idea]
 body:
+  - type: markdown
+    attributes:
+      value: "**Never paste your join code, your key (the `token` in config.json), your settings file, or logs that contain them.** Anyone who sees the key can squeeze as you. Security problems go through the Security tab instead, so they stay private."
   - type: textarea
     id: idea
     attributes:

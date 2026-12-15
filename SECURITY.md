@@ -8,7 +8,8 @@ Please report security problems **privately**, not in a public issue: use **Repo
 repository's [Security tab](../../security/advisories/new). Only the maintainers see it.
 
 Helpful to include: what you found, the app version (Settings shows it) and system, and steps to reproduce.
-You'll get a reply within a week. Please give us a reasonable time to fix it before you share details.
+We aim to reply within a week, but the Squeeze is run by volunteers, so replies are best effort. Please give us
+a reasonable time to fix it before you share details.
 
 ## What counts
 
