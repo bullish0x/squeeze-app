@@ -1,6 +1,6 @@
 # The Squeeze app
 
-The Squeeze is the Tang Gang's pool of spare GPUs and CPUs. Members run this app to lend their computer's spare
+The Squeeze is the Tang Gang's pool of spare GPUs and CPUs. Members run this app to share their computer's spare
 time to community projects, called jugs. The first jug is the [Tang Gang Life Archive](https://tanggang.life):
 reading archived posts and pictures, and checking that old links still work. Each finished job is an orange, and
 oranges count on the weekly leaderboard at [gpu.tanggang.life](https://gpu.tanggang.life).
