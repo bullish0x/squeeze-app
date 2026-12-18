@@ -323,6 +323,74 @@ fn local_models() -> Result<Vec<Value>, String> {
         .map(|m| json!({"name": m["name"], "digest": m["digest"]})).collect())
 }
 
+fn digest_key(d: &str) -> &str { d.trim_start_matches("sha256:") }
+
+fn usable_for_tier(needs: &Value, tier: u64) -> Vec<Value> {
+    needs["models"].as_array().cloned().unwrap_or_default().into_iter()
+        .filter(|m| m["min_tier"].as_u64().unwrap_or(9) <= tier).collect()
+}
+
+fn model_ready(local: &[Value], spec: &Value) -> bool {
+    let Some(model) = spec["model"].as_str() else { return true };
+    let accepted: Vec<&str> = spec["digests"].as_array()
+        .map(|d| d.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    let have = local.iter().find(|i| i["name"].as_str() == Some(model))
+        .and_then(|i| i["digest"].as_str()).map(digest_key);
+    match have {
+        None => false,
+        Some(_) if accepted.is_empty() => true,
+        Some(d) => accepted.iter().any(|a| digest_key(a) == d),
+    }
+}
+
+fn missing_for_tier(local: &[Value], usable: &[Value]) -> Vec<String> {
+    usable.iter().filter(|m| !model_ready(local, m))
+        .filter_map(|m| m["model"].as_str().map(String::from)).collect()
+}
+
+fn verified_from_local(local: &[Value], usable: &[Value]) -> Vec<Value> {
+    usable.iter().filter_map(|m| {
+        let name = m["model"].as_str()?;
+        if model_ready(local, m) { local.iter().find(|i| i["name"].as_str() == Some(name)).cloned() } else { None }
+    }).collect()
+}
+
+pub(crate) fn fetch_needs(hub_base: &str) -> Option<Value> {
+    agent(15).get(&format!("{hub_base}/v1/needs")).call().ok()
+        .and_then(|r| r.into_json().ok())
+}
+
+fn fetch_tier(hub: &Hub) -> Option<u64> {
+    agent(15).get(&format!("{}/v1/me", hub.url)).set("authorization", &format!("Bearer {}", hub.token)).call().ok()
+        .and_then(|r| r.into_json::<Value>().ok()).and_then(|me| me["tier"].as_u64())
+}
+
+/// Archive work needs every model for this tier, with the digest the hub pins. CPU link-check juicers need none.
+fn sync_archive_models(config: &Config, tier: u64, pull: bool) -> Result<Vec<Value>, String> {
+    let base = config.hub.trim_end_matches('/');
+    let needs = fetch_needs(base).ok_or("Could not reach the Squeeze to check which models are needed.")?;
+    let usable = usable_for_tier(&needs, tier);
+    if usable.is_empty() { return Ok(Vec::new()); }
+    if pull { ensure_ollama(); }
+    let mut local = local_models().map_err(|e| e)?;
+    let missing = missing_for_tier(&local, &usable);
+    if !missing.is_empty() {
+        if !pull { return Err(format!("Missing models: {}.", missing.join(", "))); }
+        for spec in &usable {
+            let Some(model) = spec["model"].as_str() else { continue };
+            if model_ready(&local, spec) { continue; }
+            if local.iter().any(|i| i["name"].as_str() == Some(model)) {
+                println!("{model} has a newer build; updating it.");
+            }
+            pull_model(model)?;
+            local = local_models().map_err(|e| e)?;
+        }
+        let still = missing_for_tier(&local, &usable);
+        if !still.is_empty() { return Err(format!("Still missing: {}.", still.join(", "))); }
+    }
+    Ok(verified_from_local(&local, &usable))
+}
+
 pub(crate) struct Hub { pub(crate) url: String, pub(crate) token: String }
 
 impl Hub {
@@ -559,8 +627,13 @@ fn lend(mut config: Config) -> ! {
     set_title("The Squeeze · starting");
     // A computer without a usable graphics card only does link checks, which need no model and no Ollama.
     let mut light_only = false;
-    match hub.post("/v1/jobs/next", json!({"models": [], "hardware": hardware, "paused": true, "fresh": true}), 30) {
-        Ok(v) => { show(&v["me"]); light_only = v["me"]["tier"].as_u64() == Some(0); }
+    let mut hub_tier = None::<u64>;
+    match hub.post("/v1/jobs/next", json!({"models": [], "hardware": hardware, "paused": true, "fresh": true, "archive_ready": false}), 30) {
+        Ok(v) => {
+            show(&v["me"]);
+            hub_tier = v["me"]["tier"].as_u64();
+            light_only = hub_tier == Some(0);
+        }
         Err(e) => announce_to(&mut last_reason, &format!("Waiting: {}", hub_error(&e))),
     }
     loop {
@@ -571,7 +644,7 @@ fn lend(mut config: Config) -> ! {
             Some("Paused on this computer. Run `squeeze resume` to continue.".to_string())
         } else if !within_hours(&config.hours) {
             Some(format!("Outside your squeeze hours ({}).", config.hours))
-        } else if config.idle_only && idle_seconds() < config.idle_minutes as u64 * 60 {
+        } else if (config.idle_only || config.start_when_idle) && idle_seconds() < config.idle_minutes as u64 * 60 {
             Some("Waiting until this computer is idle.".to_string())
         } else if config.pause_on_battery && on_battery() {
             Some("Paused while this computer runs on battery.".to_string())
@@ -590,24 +663,42 @@ fn lend(mut config: Config) -> ! {
         } else {
             "Nothing to squeeze: Archive is off and no other work is ready. Change it in Settings.".to_string()
         }));
-        let models = if !config.squeeze_archive { Vec::new() } else { match local_models() {
-            Ok(m) => m,
-            Err(_) if light_only => Vec::new(),
-            Err(reason) => {
-                if !config.start_ollama {
-                    announce_to(&mut last_reason, &format!("Waiting: {reason}. Start Ollama and the Squeeze carries on."));
+        let mut archive_ready = !config.squeeze_archive || light_only;
+        let mut models = Vec::new();
+        if config.squeeze_archive && !light_only {
+            let tier = hub_tier.unwrap_or_else(|| fetch_tier(&hub).unwrap_or(9));
+            match sync_archive_models(&config, tier, true) {
+                Ok(verified) => { models = verified; archive_ready = true; }
+                Err(reason) => {
+                    if reason.contains("Could not reach the Squeeze") {
+                        announce_to(&mut last_reason, &format!("Getting ready: {reason}"));
+                    } else if reason.contains("Ollama is not running") {
+                        if config.start_ollama {
+                            announce_to(&mut last_reason, "Getting ready: Ollama is not running. Trying to start it...");
+                            if !start_ollama() { wait(60); continue; }
+                            continue;
+                        }
+                        announce_to(&mut last_reason, &format!("Getting ready: {reason} Start Ollama to continue."));
+                    } else {
+                        announce_to(&mut last_reason, &format!("Getting ready: {reason}"));
+                    }
+                    set_title("The Squeeze · getting ready");
+                    live(&format!("  Downloading models · last check {}", clock()));
+                    let _ = hub.post("/v1/jobs/next", json!({
+                        "models": [], "paused": true, "archive_ready": false,
+                        "accepts": accepts, "archive": true, "hardware": hardware,
+                    }), 30);
                     wait(30);
                     continue;
                 }
-                announce_to(&mut last_reason, &format!("Waiting: {reason}. Trying to start it..."));
-                if !start_ollama() { wait(60); }
-                continue;
             }
-        } };
+        }
+        let hub_active = local_pause.is_none() && archive_ready;
         let archive_models: Vec<String> = models.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect();
         let offered: Vec<Value> = models.iter().cloned().chain(member_models).collect();
-        let answer = match hub.post("/v1/jobs/next", json!({"models": offered, "paused": local_pause.is_some(),
-                                                           "accepts": accepts, "archive": config.squeeze_archive}), 30) {
+        let answer = match hub.post("/v1/jobs/next", json!({"models": offered, "paused": !hub_active,
+                                                           "archive_ready": archive_ready, "accepts": accepts,
+                                                           "archive": config.squeeze_archive, "hardware": hardware}), 30) {
             Ok(v) => v,
             Err(e) => {
                 if let ureq::Error::Status(401, _) = e {
@@ -619,10 +710,15 @@ fn lend(mut config: Config) -> ! {
                 continue;
             }
         };
+        if let Some(t) = answer["me"]["tier"].as_u64() { hub_tier = Some(t); }
         {
             let mut l = ask_lane.lock().unwrap();
             l.ticket = answer["answer_lane"]["ticket"].as_str().map(String::from);
-            l.on = local_pause.is_none() && config.answer_ask && l.ticket.is_some();
+            l.on = hub_active && config.answer_ask && l.ticket.is_some();
+        }
+        if !archive_ready && local_pause.is_none() {
+            wait(30);
+            continue;
         }
         if let Some(reason) = local_pause {
             announce_to(&mut last_reason, &reason);
@@ -646,7 +742,15 @@ fn lend(mut config: Config) -> ! {
             continue;
         }
         if job.is_null() {
-            let reason = if memory_short { "pictures wait until this computer has more free memory" } else { answer["reason"].as_str().unwrap_or("no work right now") };
+            let hub_reason = answer["reason"].as_str().unwrap_or("no work right now");
+            if hub_reason.starts_with("missing models") {
+                announce_to(&mut last_reason, &format!("Getting ready: {hub_reason}."));
+                set_title("The Squeeze · getting ready");
+                live(&format!("  Downloading models · last check {}", clock()));
+                wait(answer["retry_after"].as_u64().unwrap_or(30).clamp(15, 120));
+                continue;
+            }
+            let reason = if memory_short { "pictures wait until this computer has more free memory" } else { hub_reason };
             announce_to(&mut last_reason, &format!("Standing by: {reason}."));
             set_title("The Squeeze · standing by");
             live(&format!("  Running, standing by · last check-in {} · {session_done} oranges this session", clock()));
@@ -939,18 +1043,14 @@ fn prepare(config: &Config) {
         println!("Archive work is off in Settings, so Ollama isn't needed.");
         return;
     }
-    let base = config.hub.trim_end_matches('/');
-    let tier = agent(15).get(&format!("{base}/v1/me")).set("authorization", &format!("Bearer {}", config.token)).call().ok()
-        .and_then(|r| r.into_json::<Value>().ok()).and_then(|me| me["tier"].as_u64());
-    let needs = agent(15).get(&format!("{base}/v1/needs")).call().ok().and_then(|r| r.into_json::<Value>().ok());
-    let (Some(tier), Some(needs)) = (tier, needs) else {
-        ensure_ollama();
-        println!("Could not reach the Squeeze to check models; trying again when it runs.");
-        return;
+    let hub = Hub { url: config.hub.trim_end_matches('/').to_string(), token: config.token.clone() };
+    let Some(tier) = fetch_tier(&hub) else {
+        fail("Could not reach the Squeeze to check models. Check your internet and try again.");
     };
-    let usable: Vec<Value> = needs["models"].as_array().cloned().unwrap_or_default().into_iter()
-        .filter(|m| m["min_tier"].as_u64().unwrap_or(9) <= tier).collect();
-    let wanted: Vec<String> = usable.iter().filter_map(|m| m["model"].as_str().map(String::from)).collect();
+    let Some(needs) = fetch_needs(&hub.url) else {
+        fail("Could not reach the Squeeze to check models. Check your internet and try again.");
+    };
+    let usable = usable_for_tier(&needs, tier);
     show_ladder(&needs, tier);
     if !usable.is_empty() {
         println!("\nModels this computer uses (the same models the archive itself uses):");
@@ -958,22 +1058,12 @@ fn prepare(config: &Config) {
             println!("  {}  for {}", m["model"].as_str().unwrap_or("?"), m["used_for"].as_str().unwrap_or("archive work").to_lowercase());
         }
     }
-    if !wanted.is_empty() { ensure_ollama(); }
-    if wanted.is_empty() {
+    if usable.is_empty() {
         println!("This computer is ready. It does link checks, which need no graphics card and no download.");
         return;
     }
-    let local = local_models().unwrap_or_default();
-    for m in &usable {
-        let Some(model) = m["model"].as_str() else { continue };
-        let accepted: Vec<&str> = m["digests"].as_array().map(|d| d.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
-        let have = local.iter().find(|i| i["name"].as_str() == Some(model)).and_then(|i| i["digest"].as_str()).map(|d| d.trim_start_matches("sha256:"));
-        // Missing, or an older build than the work asks for: fetch the current one. Ollama only downloads what changed.
-        let stale = matches!(have, Some(d) if !accepted.is_empty() && !accepted.contains(&d));
-        if have.is_none() || stale {
-            if stale { println!("{model} has a newer build; updating it."); }
-            if let Err(e) = pull_model(model) { fail(&format!("Could not download {model}: {e}")); }
-        }
+    if let Err(e) = sync_archive_models(config, tier, true) {
+        fail(&e);
     }
 }
 

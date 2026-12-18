@@ -13,7 +13,7 @@ const CAPS = [3000, 7000, 11000, 18000];
 // First run shows one short screen; How it works opens the full four-step guide.
 let guideFull = false;
 const guideSteps = () => (guideFull ? GUIDE.length : 1);
-const MODE = { ready: 0, starting: 1, "standing by": 2, squeezing: 3, paused: 4, "in line": 5, stopped: 6, join: 2 };
+const MODE = { ready: 0, starting: 1, "getting ready": 1, "standing by": 2, squeezing: 3, paused: 4, "in line": 5, stopped: 6, join: 2 };
 const WORKING = new Set(["starting", "standing by", "squeezing", "in line"]);
 
 function send(cmd, extra = {}) {
@@ -155,7 +155,8 @@ function setText(el, text, animate) {
 }
 
 function chipWord(st) {
-  return { squeezing: "Squeezing", "standing by": "Waiting for work", starting: "Waiting for work", paused: "Paused", "in line": "In line", stopped: "Needs attention" }[st] || "Ready";
+  return { squeezing: "Squeezing", "standing by": "Waiting for work", starting: "Waiting for work", "getting ready": "Getting models",
+    paused: "Paused", "in line": "In line", stopped: "Needs attention" }[st] || "Ready";
 }
 
 function detailText() {
@@ -171,12 +172,28 @@ function detailText() {
     return `The alpha has ${seats} seats for now, and they're all squeezing. You're #${place} in line, and your seat opens on its own when someone steps away. More seats open in steps as results come in. Keep this window open.`;
   }
   if (st === "paused") { const last = ev[0] ? ev[0].text : ""; return last ? `${last}. It carries on by itself.` : "Paused for now. It carries on by itself."; }
+  if (st === "getting ready") {
+    const last = ev.find((e) => e.text.startsWith("Getting ready")) || ev[0];
+    return last ? `${last.text}. Downloads finish here before any archive work starts.` : "Downloading the models this tier needs before archive work starts.";
+  }
   return "Checking Ollama and the model…";
 }
 
 function renderMain() {
   const st = S.state;
-  const head = { squeezing: "Squeezing", "standing by": "Standing by", paused: "Paused", stopped: "Stopped", ready: "Ready", "in line": "In line" }[st] || "Getting ready";
+  const head = { squeezing: "Squeezing", "standing by": "Standing by", paused: "Paused", stopped: "Stopped", ready: "Ready", "in line": "In line", "getting ready": "Getting ready" }[st] || "Starting";
+  const banner = $("#update-banner");
+  if (banner) {
+    const up = S.update;
+    if (up && up.version) {
+      banner.hidden = false;
+      banner.innerHTML = `<span>A new version of The Squeeze is available: <strong>v${esc(up.version)}</strong> (you have v${esc(S.version || "")}).</span>
+        <a href="${esc(up.url || "https://github.com/bullish0x/squeeze-app/releases")}" data-open>Get the update</a>`;
+    } else {
+      banner.hidden = true;
+      banner.textContent = "";
+    }
+  }
   setText($("#headline"), head, shownHead !== "" && shownHead !== head);
   shownHead = head;
   const detail = detailText();
@@ -426,7 +443,10 @@ function buildSettings() {
     <div class="card rows" id="s-squeeze"></div>
     <h2>When to squeeze</h2>
     <div class="card rows">
-      ${row("Start when this computer is idle", "After 10 minutes idle. Stops when you're back.", sw("start_when_idle", c.start_when_idle))}
+      ${row("Only when this computer is idle", "No mouse or keyboard for the minutes below. While running, squeezing pauses until you're back.", sw("start_when_idle", c.start_when_idle || c.idle_only))}
+      ${row("Idle minutes", "How long with no input before squeezing (or auto-start)", `<select class="field" id="s-idle-min" aria-label="Idle minutes">${[5, 10, 15, 30, 60].map((m) => `<option value="${m}"${c.idle_minutes === m ? " selected" : ""}>${m} min</option>`).join("")}</select>`)}
+      ${row("Squeeze hours", "Local time, e.g. 22-8. Blank means any time.", `<input class="field mono" id="s-hours" placeholder="22-8" spellcheck="false" value="${esc(c.hours || "")}">`)}
+      ${row("Oranges per hour", "0 means no limit", `<input class="field mono" id="s-max-hour" type="number" min="0" max="500" step="1" value="${c.max_jobs_per_hour || 0}" aria-label="Most oranges per hour">`)}
       ${row("Pause on battery", "Picks up again when you plug in", sw("pause_on_battery", c.pause_on_battery))}
       ${onWindows() ? row("Pause for games", "And other full-screen apps", sw("pause_for_games", c.pause_for_games)) : ""}
     </div>
@@ -574,7 +594,7 @@ document.addEventListener("change", (e) => {
   if (t.matches(".switch input")) {
     const key = t.dataset.key;
     if (key === "squeeze_archive") saveConfig({ squeeze_archive: t.checked }, true);
-    else if (key === "start_when_idle") saveConfig({ start_when_idle: t.checked, idle_only: t.checked, idle_minutes: 10 });
+    else if (key === "start_when_idle") saveConfig({ start_when_idle: t.checked, idle_only: t.checked });
     else saveConfig({ [key]: t.checked });
   } else if (t.id === "s-tier") {
     saveConfig({ vram_cap_mb: t.value === "auto" ? 0 : CAPS[+t.value] }, true);
@@ -583,6 +603,12 @@ document.addEventListener("change", (e) => {
     const max = +t.max, gb = +t.value;
     saveConfig({ vram_cap_mb: gb >= max ? 0 : gb * 1024 }, true);
     buildSettings();
+  } else if (t.id === "s-idle-min") {
+    saveConfig({ idle_minutes: +t.value, start_when_idle: cfg().start_when_idle, idle_only: cfg().idle_only || cfg().start_when_idle });
+  } else if (t.id === "s-hours") {
+    saveConfig({ hours: t.value.trim() });
+  } else if (t.id === "s-max-hour") {
+    saveConfig({ max_jobs_per_hour: Math.max(0, Math.min(500, +t.value || 0)) });
   } else if (t.id === "s-keep") {
     saveConfig({ keep_activity_days: +t.value });
   } else if (t.id === "s-ollama") {

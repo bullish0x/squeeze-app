@@ -66,6 +66,9 @@ struct Shared {
     catalog: Value,
     backend: String,
     installs: HashMap<String, Install>,
+    /// A newer GitHub release than this build, when the check succeeded.
+    update: Option<Value>,
+    update_checked: Option<Instant>,
 }
 
 /// A "What I squeeze" download: bytes so far, the whole, and how it ended.
@@ -490,6 +493,7 @@ impl App {
                         shared.lock().unwrap().ladder = needs["ladder"].clone();
                     }
                 }
+                maybe_check_release(&shared);
                 let _ = proxy.send_event(Wake::Changed);
                 thread::sleep(Duration::from_secs(60));
             } else {
@@ -510,7 +514,7 @@ impl App {
             s.events.retain(|e| e.at >= cutoff);
             save_activity(&s.events, days);
         }
-        if restart && self.engine.is_some() { self.start_engine(&["run"]); }
+        if restart && self.engine.is_some() { self.start_engine(&["start"]); }
     }
 
     /// Settings the page may change. Anything else in the message (the key, the hub) is ignored.
@@ -519,6 +523,8 @@ impl App {
         let b = |k: &str, v: &mut bool| if let Some(x) = patch[k].as_bool() { *v = x; };
         b("start_when_idle", &mut c.start_when_idle);
         b("idle_only", &mut c.idle_only);
+        if let Some(x) = patch["hours"].as_str() { c.hours = x.chars().take(20).collect(); }
+        if let Some(x) = patch["max_jobs_per_hour"].as_u64() { c.max_jobs_per_hour = x.min(500) as u32; }
         b("pause_on_battery", &mut c.pause_on_battery);
         b("pause_for_games", &mut c.pause_for_games);
         b("start_ollama", &mut c.start_ollama);
@@ -671,6 +677,7 @@ impl App {
         else if s.title.ends_with("standing by") { "standing by" }
         else if s.title.ends_with("paused") { "paused" }
         else if s.title.ends_with("in line") { "in line" }
+        else if s.title.ends_with("getting ready") { "getting ready" }
         else { "starting" }
     }
 
@@ -729,6 +736,7 @@ impl App {
             "config": config,
             "member": member,
             "version": env!("CARGO_PKG_VERSION"),
+            "update": s.update.clone(),
             "os": std::env::consts::OS,
             "installed_note": self.installed_note,
             "guide_seen": guide_seen(),
@@ -752,6 +760,35 @@ fn end_engine(mut child: Child) {
     { let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).stdout(Stdio::null()).stderr(Stdio::null()).status(); }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+fn version_newer(latest: &str, current: &str) -> bool {
+    let parts = |s: &str| s.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let (l, c) = (parts(latest), parts(current));
+    for i in 0..l.len().max(c.len()) {
+        let (a, b) = (l.get(i).copied().unwrap_or(0), c.get(i).copied().unwrap_or(0));
+        if a > b { return true; }
+        if a < b { return false; }
+    }
+    false
+}
+
+fn maybe_check_release(shared: &Arc<Mutex<Shared>>) {
+    let mut s = shared.lock().unwrap();
+    if s.update_checked.map(|t| t.elapsed() < Duration::from_secs(86_400)).unwrap_or(false) { return; }
+    s.update_checked = Some(Instant::now());
+    drop(s);
+    let url = "https://api.github.com/repos/bullish0x/squeeze-app/releases/latest";
+    let Ok(response) = super::agent(20).get(url).set("Accept", "application/vnd.github+json").call() else { return };
+    let Ok(body): Result<Value, _> = response.into_json() else { return };
+    let Some(tag) = body["tag_name"].as_str() else { return };
+    let latest = tag.trim_start_matches(['v', 'V']);
+    let current = env!("CARGO_PKG_VERSION");
+    let mut s = shared.lock().unwrap();
+    s.update = version_newer(latest, current).then(|| json!({
+        "version": latest,
+        "url": body["html_url"].as_str().unwrap_or("https://github.com/bullish0x/squeeze-app/releases"),
+    }));
 }
 
 fn push_event(shared: &Arc<Mutex<Shared>>, text: String) {
@@ -811,7 +848,8 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
         format!("Squeezing with {}", text.trim_start_matches("Squeezing oranges for the archive with ").trim_end_matches('.'))
     } else if let Some(what) = text.strip_prefix("Squeezing an ").or_else(|| text.strip_prefix("Squeezing a ")) {
         format!("Squeezing a{} {}", if text.starts_with("Squeezing an ") { "n" } else { "" }, what.trim_end_matches('.'))
-    } else if text.starts_with("Nothing to squeeze") { text.split(". Change").next().unwrap_or(text).to_string() }
+    } else if text.starts_with("Getting ready:") { text.to_string() }
+    else if text.starts_with("Nothing to squeeze") { text.split(". Change").next().unwrap_or(text).to_string() }
     else if text.starts_with("Pictures wait") { "Pictures wait for memory".into() }
     else if text.starts_with("Archive work is off") { return; }
     else if text.starts_with("Paused on this computer") { "Paused".into() }
