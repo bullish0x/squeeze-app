@@ -1,66 +1,85 @@
-# The Squeeze app
+<div align="center">
+  <img src="assets/icon-512.png" alt="The Squeeze" width="96" />
+  <h1>The Squeeze</h1>
+  <p><strong>Share spare GPU or CPU time with the Tang Gang pool — powered by Cloudflare &amp; Ollama.</strong></p>
 
-The Squeeze is the Tang Gang's pool of spare GPUs and CPUs. Members run this app to share their computer's spare
-time to community projects, called jugs. The first jug is the [Tang Gang Life Archive](https://tanggang.life):
-reading archived posts and pictures, and checking that old links still work. Each finished job is an orange, and
-oranges count on the weekly leaderboard at [gpu.tanggang.life](https://gpu.tanggang.life).
+  <p>
+    <a href="https://github.com/bullish0x/squeeze-app/actions/workflows/ci.yml"><img src="https://github.com/bullish0x/squeeze-app/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/bullish0x/squeeze-app/releases"><img src="https://img.shields.io/github/v/release/bullish0x/squeeze-app?color=ff7d1c&label=release" alt="Release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0 License" /></a>
+    <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-222226" alt="Windows | macOS | Linux" />
+    <img src="https://img.shields.io/badge/built%20with-Rust-orange" alt="Built with Rust" />
+  </p>
 
-This repository is the app only: one Rust program, `squeeze`, with a small web page for its window. The hub it
-talks to runs separately and isn't part of this repository.
+  <p>
+    <a href="#install">Install</a> ·
+    <a href="#verify-downloads">Verify Downloads</a> ·
+    <a href="#safety--transparency">Safety</a> ·
+    <a href="#build-it-yourself">Build from Source</a> ·
+    <a href="#terminal-use">CLI</a> ·
+    <a href="#contributing">Contributing</a>
+  </p>
 
-- **[What it does on your computer](ON-YOUR-MACHINE.md)**: every connection, file and program, what's on by
-  default, and how to uninstall.
-- **[Reporting a security problem](SECURITY.md)**
-- **[Contributing](CONTRIBUTING.md)**, including how to try the app without the real hub.
-- **[Code of conduct](CODE_OF_CONDUCT.md)**
+  <img src="assets/screenshot-dark.png" alt="The Squeeze desktop app" width="760" />
+</div>
+
+---
+
+The Squeeze is the Tang Gang's pool of spare GPUs and CPUs. Members run this app to share their computer's spare time with community projects, called **jugs**. The first jug is the [Tang Gang Life Archive](https://tanggang.life): reading archived posts and pictures, and checking that old links still work. Each finished job is an **orange**, and oranges count on the weekly leaderboard at [gpu.tanggang.life](https://gpu.tanggang.life).
+
+This repository is the desktop &amp; CLI app only: one Rust binary, `squeeze`, with a lightweight web UI for its window. The hub it talks to runs separately on Cloudflare and isn't part of this repository.
+
+## Safety & Transparency
+
+- **No incoming connections:** The app only makes outgoing HTTPS/WSS requests—nothing listens on your network.
+- **No code execution:** AI jobs run locally through your own [Ollama](https://ollama.com) using a strict allow-listed chat payload. Job inputs and outputs stay in memory and are never saved to disk.
+- **Public link checks only:** Link-check jobs refuse private, loopback, link-local, and Tailscale/CGNAT addresses before making a `HEAD` request.
+- **Pinned optional runners:** Picture &amp; upscaling jobs are off by default and verify every downloaded runner/model against pinned SHA-256 hashes.
+- **Full audit:** See **[ON-YOUR-MACHINE.md](ON-YOUR-MACHINE.md)** for every URL, file path, and process the app touches.
 
 ## Install
 
-Join at [gpu.tanggang.life](https://gpu.tanggang.life) to get a join code, then download the app there or from
-[Releases](../../releases). It runs on Windows 10 and 11, macOS 11 and later (Apple Silicon and Intel), and
-Linux (x64 and arm64, including a Raspberry Pi; the `-cli` builds need no screen).
+1. Get a one-time join code at **[gpu.tanggang.life](https://gpu.tanggang.life)**.
+2. Download the app from **[gpu.tanggang.life](https://gpu.tanggang.life)** or **[GitHub Releases](../../releases)**:
 
-The app uses [Ollama](https://ollama.com) to run AI models, and offers to install it if it's missing.
+| Platform | Download | Notes |
+| --- | --- | --- |
+| **Windows 10 / 11** | `squeeze-windows.exe` | First run: click **More info → Run anyway** (unsigned binary). |
+| **macOS 11+ (Universal)** | `squeeze-mac.zip` | First run: allow under **System Settings → Privacy &amp; Security**. |
+| **Linux (x64 / arm64)** | `squeeze-linux-*` / `-cli` | Or run `curl -fsSL https://gpu.tanggang.life/install.sh \| sh` |
 
-The builds aren't signed with a paid certificate, so the first time you open the app Windows shows "Windows
-protected your PC" (choose More info, then Run anyway) and macOS asks you to allow it under System Settings →
-Privacy & Security.
+The app uses [Ollama](https://ollama.com) to run AI models and offers to install it if missing. Nothing runs until you press **Start squeezing**, and closing the window stops work immediately.
 
-## Check that a download is genuine
+## Verify Downloads
 
-Every download on the [Releases](../../releases) page was built by GitHub Actions from the code in this
-repository, by [`release.yml`](.github/workflows/release.yml).
+Every release on the [Releases](../../releases) page is built by GitHub Actions from this repository via [`release.yml`](.github/workflows/release.yml).
 
-1. **Compare the checksum** with the release's `SHA256SUMS`:
-   - Windows (PowerShell): `Get-FileHash .\squeeze-windows.exe -Algorithm SHA256`
-   - macOS: `shasum -a 256 squeeze-mac.zip`
-   - Linux: `sha256sum squeeze-linux-x64`
-2. **Check where it was built**, with the [GitHub CLI](https://cli.github.com):
+1. **Compare the SHA-256 checksum** against the release's `SHA256SUMS`:
+   - **Windows (PowerShell):** `Get-FileHash .\squeeze-windows.exe -Algorithm SHA256`
+   - **macOS:** `shasum -a 256 squeeze-mac.zip`
+   - **Linux:** `sha256sum squeeze-linux-x64`
+2. **Verify signed build provenance** with the [GitHub CLI](https://cli.github.com):
 
    ```sh
    gh attestation verify squeeze-windows.exe --repo bullish0x/squeeze-app
    ```
 
-   This confirms the file was built by this repository's release workflow and names the exact commit.
-
-The download on gpu.tanggang.life is the same file, so its checksum matches the release's.
+   This proves the binary was built by this repository's release workflow from the exact tagged commit. The downloads on [gpu.tanggang.life](https://gpu.tanggang.life) match the GitHub Release checksums.
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs); `rust-toolchain.toml` picks the exact version.
+You need [Rust](https://rustup.rs); `rust-toolchain.toml` pins the exact toolchain version.
 
 ```sh
-cargo build --release --locked                          # the app with its window
+cargo build --release --locked                          # desktop app with window
 cargo build --release --locked --no-default-features    # terminal only (Linux servers, no GTK needed)
 ```
 
-On Linux the window needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev libgtk-3-dev` on Debian and Ubuntu).
-`packaging/` has the scripts that make the release builds: `build_mac.sh` for the universal Mac app and
-`build_linux.sh` for Linux builds that also run on older systems.
+On Linux, the windowed build requires WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev libgtk-3-dev` on Debian/Ubuntu). `packaging/` contains the release build scripts (`build_mac.sh` and `build_linux.sh`).
 
 ## Terminal use
 
-`squeeze` with no arguments opens the window. Without a screen, or with a command, it stays in the terminal:
+`squeeze` with no arguments opens the window. Without a display, or with a subcommand, it runs in the terminal:
 
 ```sh
 squeeze setup --code SQZ-XXXX    # join this computer
@@ -69,6 +88,12 @@ squeeze status | pause | resume
 squeeze add images | remove images
 ```
 
+## Contributing
+
+- **[Contributing Guide](CONTRIBUTING.md)** — issue-first workflow and local testing with `dev/mock_hub.py` (no real hub needed)
+- **[Security Policy](SECURITY.md)** — how to report a vulnerability privately
+- **[Code of Conduct](CODE_OF_CONDUCT.md)**
+
 ## License
 
-[Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](LICENSE).

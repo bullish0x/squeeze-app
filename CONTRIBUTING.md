@@ -62,4 +62,3 @@ loads `ui/mock.js` in place of the app). Other views: `&view=settings`, `&theme=
   Ollama through the allow-list in `safe_chat_request`.
 - New downloads are pinned by SHA-256, like the ones in `src/runner.rs`.
 - `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings` pass; CI checks both.
-- Words and look follow [DESIGN.md](DESIGN.md).

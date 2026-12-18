@@ -3,4 +3,5 @@ tmp/
 
 # Impeccable design-tool notes stay on the maintainer's computer
 .impeccable/
+DESIGN.md
 __pycache__/

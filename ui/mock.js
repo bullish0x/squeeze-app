@@ -14,7 +14,7 @@
   const state = {
     configured: true, state: q.get("state") || "ready", failed: null, exited: false, progress: null,
     events: [ev(60, "Squeezed an orange in 41 seconds"), ev(130, "Squeezed an orange in 38 seconds"), ev(900, "No oranges waiting for this computer. It checks again on its own."),
-      ev(1500, "Squeezing with qwen2.5vl:7b"), ev(90000, "Stopped"), ev(91000, "Squeezed an orange in 44 seconds"), ev(200000, "Joined the Squeeze as Mid GPU (8-11 GB)")],
+      ev(1500, "Squeezing with qwen3.5:9b-q4_K_M"), ev(90000, "Stopped"), ev(91000, "Squeezed an orange in 44 seconds"), ev(200000, "Joined the Squeeze as Mid GPU (8-11 GB)")],
     session_done: +(q.get("done") || 2), now,
     me: { jobs_done: 184, hours_given: 6.4, tier: 2, username: q.get("named") ? "pulpfiction" : null, tag: "4821",
       badges: [{ label: "Founding juicer" }], streak: 4, week: { rank: 7, oranges: 31, next: { gap: 3, name: "zestlord" } } },
