@@ -66,9 +66,12 @@ struct Shared {
     catalog: Value,
     backend: String,
     installs: HashMap<String, Install>,
-    /// A newer GitHub release than this build, when the check succeeded.
+    /// A newer published build than this one, when the check succeeded.
     update: Option<Value>,
     update_checked: Option<Instant>,
+    /// Archive models for this tier: match, differ, or still unknown.
+    models: Value,
+    ready_note: Option<String>,
 }
 
 /// A "What I squeeze" download: bytes so far, the whole, and how it ended.
@@ -128,30 +131,8 @@ fn save_activity(events: &VecDeque<Event>, days: u32) {
     if let Ok(bytes) = serde_json::to_vec(&keep) { let _ = std::fs::write(activity_path(), bytes); }
 }
 
-/// Only one window at a time, so one computer never runs two engines with the same key.
-#[cfg(windows)]
-fn single_instance() -> bool {
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
-    use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = "Local\\TangGangSqueezeWindow".encode_utf16().chain(Some(0)).collect();
-    unsafe {
-        CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-        GetLastError() != ERROR_ALREADY_EXISTS
-    }
-}
-
-/// macOS and Linux: a lock on a file next to the settings, held until the app exits.
-#[cfg(not(windows))]
-fn single_instance() -> bool {
-    let path = super::config_path().with_file_name("window.lock");
-    if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
-    let Ok(file) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) else { return true };
-    match file.try_lock() {
-        Ok(()) => { std::mem::forget(file); true }
-        Err(std::fs::TryLockError::WouldBlock) => false,
-        Err(_) => true,
-    }
-}
+/// Only one window or terminal engine at a time, so one computer never runs two copies with the same key.
+fn single_instance() -> bool { super::hold_instance_lock() }
 
 #[cfg(windows)]
 fn install_dir() -> Option<PathBuf> {
@@ -192,9 +173,45 @@ fn install() -> Option<String> {
     Some("Added The Squeeze to your Start menu and desktop.".into())
 }
 
-/// macOS: the app lives in its .app bundle, which the juicer drags into Applications. Nothing to do.
+/// macOS curl install lands in ~/.squeeze/squeeze. Wrap that binary in an unsigned .app under
+/// ~/Applications so Dock and Cmd+Q match a normal Mac app. Still no paid notarization.
 #[cfg(target_os = "macos")]
-fn install() -> Option<String> { None }
+fn install() -> Option<String> {
+    if std::env::var_os("SQUEEZE_NO_INSTALL").is_some() { return None; }
+    let exe = std::env::current_exe().ok()?;
+    if exe.components().any(|c| c.as_os_str() == "The Squeeze.app") { return None; }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let app = home.join("Applications").join("The Squeeze.app");
+    let macos = app.join("Contents/MacOS");
+    let resources = app.join("Contents/Resources");
+    std::fs::create_dir_all(&macos).ok()?;
+    std::fs::create_dir_all(&resources).ok()?;
+    let target = macos.join("TheSqueeze");
+    std::fs::copy(&exe, &target).ok()?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
+    }
+    let plist = format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>The Squeeze</string>
+  <key>CFBundleDisplayName</key><string>The Squeeze</string>
+  <key>CFBundleIdentifier</key><string>life.tanggang.squeeze</string>
+  <key>CFBundleVersion</key><string>{}</string>
+  <key>CFBundleShortVersionString</key><string>{}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>TheSqueeze</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+</dict></plist>
+"#, env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_VERSION"));
+    std::fs::write(app.join("Contents/Info.plist"), plist).ok()?;
+    let _ = std::fs::write(resources.join("icon.png"), include_bytes!("../assets/icon-1024.png"));
+    let _ = Command::new("codesign").args(["--force", "--deep", "--sign", "-", "--identifier", "life.tanggang.squeeze"]).arg(&app).status();
+    if Command::new("open").arg(&app).spawn().is_ok() { return Some("relaunched".into()); }
+    Some("Added The Squeeze to your Applications folder.".into())
+}
 
 /// Linux: add The Squeeze to the app menu (a .desktop entry and its icon), pointing at wherever this file is.
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -476,6 +493,12 @@ impl App {
         thread::spawn(move || loop {
             if let Some(config) = super::load_config() {
                 let base = config.hub.trim_end_matches('/').to_string();
+                {
+                    let hw = super::detect_hardware();
+                    let name = if hw.vram_mb > 0 { format!("{} · {} GB", hw.gpu, (hw.vram_mb + 512) / 1024) } else { "No graphics card found".into() };
+                    let mut s = shared.lock().unwrap();
+                    s.gpu = name; s.vram_mb = hw.vram_mb; s.backend = hw.backend;
+                }
                 if let Ok(me) = super::agent(15).get(&format!("{base}/v1/me")).set("authorization", &format!("Bearer {}", config.token)).call()
                     .map_err(|_| ()).and_then(|r| r.into_json::<Value>().map_err(|_| ())) {
                     let mut s = shared.lock().unwrap();
@@ -488,10 +511,16 @@ impl App {
                     let catalog = super::runner::catalog(&hub);
                     if !catalog.is_null() { shared.lock().unwrap().catalog = catalog; last_catalog = Some(Instant::now()); }
                 }
-                if shared.lock().unwrap().ladder.is_null() {
-                    if let Ok(needs) = super::agent(15).get(&format!("{base}/v1/needs")).call().map_err(|_| ()).and_then(|r| r.into_json::<Value>().map_err(|_| ())) {
-                        shared.lock().unwrap().ladder = needs["ladder"].clone();
-                    }
+                if let Ok(needs) = super::agent(15).get(&format!("{base}/v1/needs")).call().map_err(|_| ()).and_then(|r| r.into_json::<Value>().map_err(|_| ())) {
+                    let mut s = shared.lock().unwrap();
+                    if s.ladder.is_null() { s.ladder = needs["ladder"].clone(); }
+                    let tier = s.tier;
+                    drop(s);
+                    let status = match tier {
+                        Some(tier) => model_status(&needs, tier),
+                        None => json!({"state": "unknown", "detail": "Waiting for this computer's tier from the Squeeze."}),
+                    };
+                    shared.lock().unwrap().models = status;
                 }
                 maybe_check_release(&shared);
                 let _ = proxy.send_event(Wake::Changed);
@@ -534,7 +563,11 @@ impl App {
         if let Some(x) = patch["idle_minutes"].as_u64() { c.idle_minutes = x.clamp(1, 600) as u32; }
         if let Some(x) = patch["vram_cap_mb"].as_u64() { c.vram_cap_mb = x; }
         if let Some(x) = patch["keep_activity_days"].as_u64() { c.keep_activity_days = x.clamp(1, 365) as u32; }
-        if let Some(x) = patch["ollama"].as_str() { c.ollama = x.trim().chars().take(200).collect(); }
+        if let Some(x) = patch["ollama"].as_str() {
+            let trimmed = x.trim();
+            if trimmed.is_empty() || super::local_ollama_host(trimmed) { c.ollama = trimmed.chars().take(200).collect(); }
+        }
+        if let Some(x) = patch["mode"].as_str() { if ["gpu", "cpu", "both"].contains(&x) { c.mode = x.into(); } }
         if let Some(x) = patch["theme"].as_str() { if matches!(x, "" | "dark" | "light" | "system") { c.theme = x.into(); } }
         true
     }
@@ -624,7 +657,7 @@ impl App {
                 let code: String = msg["code"].as_str().unwrap_or("").trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
                 if code.len() >= 6 && !self.joining {
                     self.joining = true;
-                    self.start_engine(&["start", "--code", &code]);
+                    self.start_engine(&["join", "--code", &code]);
                 }
             }
             "config" => {
@@ -669,10 +702,12 @@ impl App {
     }
 
     fn state_name(&mut self, s: &Shared, configured: bool) -> &'static str {
-        if configured || (self.joining && (s.failed.is_some() || s.exited)) { self.joining = false; }
+        // Join writes config before prepare finishes. Keep `joining` until tick sees the join engine exit.
+        if self.joining && s.failed.is_some() { self.joining = false; }
         if !configured && !self.joining { "join" }
+        else if self.joining { "getting ready" }
         else if s.failed.is_some() || s.exited { "stopped" }
-        else if self.engine.is_none() && !self.joining { "ready" }
+        else if self.engine.is_none() { "ready" }
         else if s.title.ends_with("squeezing") { "squeezing" }
         else if s.title.ends_with("standing by") { "standing by" }
         else if s.title.ends_with("paused") { "paused" }
@@ -685,6 +720,38 @@ impl App {
     fn tick(&mut self, window: &Window, webview: &WebView) {
         let configured = super::config_path().exists();
         if configured && self.config.is_none() { self.config = super::load_config(); }
+        if self.joining {
+            let finished = {
+                let s = self.shared.lock().unwrap();
+                s.exited || s.failed.is_some()
+            };
+            if finished {
+                let failed = self.shared.lock().unwrap().failed.is_some();
+                if !failed {
+                    if let Some(mut child) = self.engine.take() { let _ = child.wait(); }
+                    let mut s = self.shared.lock().unwrap();
+                    s.exited = false;
+                    s.title = "The Squeeze · ready".into();
+                    let parts: Vec<String> = s.events.iter()
+                        .filter(|e| e.text.starts_with("Joined") || e.text.starts_with("Downloading") || e.text.contains("Ollama"))
+                        .take(6)
+                        .map(|e| e.text.clone())
+                        .collect();
+                    let note = if parts.is_empty() {
+                        "This computer is ready. Press Start when you want it to squeeze.".into()
+                    } else {
+                        format!("{}. Press Start when you want this computer to squeeze.", parts.into_iter().rev().collect::<Vec<_>>().join(". "))
+                    };
+                    s.ready_note = Some(note);
+                    drop(s);
+                    self.config = super::load_config();
+                    self.joining = false;
+                    push_event(&self.shared, "Ready. Press Start when you want this computer to squeeze.".into());
+                } else {
+                    self.joining = false;
+                }
+            }
+        }
         let shared = self.shared.clone();
         let mut s = shared.lock().unwrap();
         let state = self.state_name(&s, configured);
@@ -732,6 +799,9 @@ impl App {
             "tier": s.tier,
             "gpu": s.gpu,
             "vram_mb": s.vram_mb,
+            "backend": s.backend,
+            "models": s.models,
+            "ready_note": s.ready_note,
             "line": s.line.map(|(p, n)| json!([p, n])),
             "config": config,
             "member": member,
@@ -773,22 +843,48 @@ fn version_newer(latest: &str, current: &str) -> bool {
     false
 }
 
+fn update_url() -> &'static str { "https://gpu.tanggang.life" }
+
+fn published_version() -> Option<String> {
+    let hub = super::load_config().map(|c| c.hub).unwrap_or_else(|| super::DEFAULT_HUB.into());
+    let hub = hub.trim_end_matches('/');
+    if let Ok(response) = super::agent(15).get(&format!("{hub}/v1/app")).call() {
+        if let Ok(body) = response.into_json::<Value>() {
+            if let Some(v) = body["version"].as_str() { return Some(v.trim_start_matches(['v', 'V']).to_string()); }
+        }
+    }
+    // Until the hub publishes /v1/app, the GitHub tag is only a version number. The window never sends people to the zip.
+    let Ok(response) = super::agent(20).get("https://api.github.com/repos/bullish0x/squeeze-app/releases/latest")
+        .set("Accept", "application/vnd.github+json").call() else { return None };
+    let Ok(body): Result<Value, _> = response.into_json() else { return None };
+    body["tag_name"].as_str().map(|t| t.trim_start_matches(['v', 'V']).to_string())
+}
+
 fn maybe_check_release(shared: &Arc<Mutex<Shared>>) {
     let mut s = shared.lock().unwrap();
     if s.update_checked.map(|t| t.elapsed() < Duration::from_secs(86_400)).unwrap_or(false) { return; }
     s.update_checked = Some(Instant::now());
     drop(s);
-    let url = "https://api.github.com/repos/bullish0x/squeeze-app/releases/latest";
-    let Ok(response) = super::agent(20).get(url).set("Accept", "application/vnd.github+json").call() else { return };
-    let Ok(body): Result<Value, _> = response.into_json() else { return };
-    let Some(tag) = body["tag_name"].as_str() else { return };
-    let latest = tag.trim_start_matches(['v', 'V']);
+    let Some(latest) = published_version() else { return };
     let current = env!("CARGO_PKG_VERSION");
     let mut s = shared.lock().unwrap();
-    s.update = version_newer(latest, current).then(|| json!({
+    s.update = version_newer(&latest, current).then(|| json!({
         "version": latest,
-        "url": body["html_url"].as_str().unwrap_or("https://github.com/bullish0x/squeeze-app/releases"),
+        "url": update_url(),
+        "how": match std::env::consts::OS {
+            "macos" | "linux" => "curl -fsSL https://gpu.tanggang.life/install.sh | sh",
+            _ => "Download squeeze-windows.exe from gpu.tanggang.life, then More info → Run anyway.",
+        },
     }));
+}
+
+fn model_status(needs: &Value, tier: u64) -> Value {
+    let Ok(local) = super::local_models() else { return json!({"state": "unknown"}); };
+    let usable = super::usable_for_tier(needs, tier);
+    if usable.is_empty() { return json!({"state": "match", "detail": "Link checks need no model."}); }
+    let missing = super::missing_for_tier(&local, &usable);
+    if missing.is_empty() { json!({"state": "match", "detail": "Models match the archive."}) }
+    else { json!({"state": "differ", "detail": missing.join(". ")}) }
 }
 
 fn push_event(shared: &Arc<Mutex<Shared>>, text: String) {
@@ -857,11 +953,30 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
     else if let Some(r) = text.strip_prefix("Waiting: ") { format!("Waiting: {}", r.split(". Run").next().unwrap_or(r)) }
     else if text.starts_with("Outside your squeeze hours") || text.starts_with("Waiting until") || text.starts_with("Reached your hourly")
         || text.starts_with("Could not hand in") || text.starts_with("Downloading Ollama") || text.starts_with("Installing Ollama")
-        || text.starts_with("Ollama is installed") || text.starts_with("This key is no longer active") { text.to_string() }
+        || text.starts_with("Ollama is installed") || text.starts_with("This key is no longer active")
+        || text.starts_with("Ready. Press Start") { text.to_string() }
     else if text.starts_with("Answered an Ask question") { "Answered an Ask question".into() }
     else if let Some(model) = text.strip_prefix("Getting the ").and_then(|v| v.split(" model").next()) { format!("Downloading {model}, one time") }
     else if let Some(gpu) = text.strip_prefix("Found ") { s.gpu = gpu.trim_end_matches('.').to_string(); return; }
     else if let Some(tier) = text.strip_prefix("You're in the Squeeze, juicer. This computer joins as: ") { format!("Joined the Squeeze as {}", tier.trim_end_matches('.')) }
     else { return };
     event(&mut s, say);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newer_versions_compare_by_number() {
+        assert!(version_newer("0.2.0", "0.1.0"));
+        assert!(!version_newer("0.1.0", "0.2.0"));
+        assert!(!version_newer("0.2.0", "0.2.0"));
+        assert!(version_newer("0.2.1", "0.2.0"));
+    }
+
+    #[test]
+    fn updates_open_the_hub() {
+        assert_eq!(update_url(), "https://gpu.tanggang.life");
+    }
 }

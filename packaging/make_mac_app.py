@@ -9,6 +9,7 @@ Usage, in three steps:
   python packaging/make_mac_app.py zip <dir> <out.zip>
 
 On a Mac, packaging/build_mac.sh does all of it natively (cargo, lipo, codesign, ditto).
+Members install with: curl -fsSL https://gpu.tanggang.life/install.sh | sh
 """
 import os, sys, zipfile, io, time, shutil, subprocess, tempfile
 from pathlib import Path
@@ -20,8 +21,8 @@ plist = """<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleName</key><string>The Squeeze</string>
   <key>CFBundleDisplayName</key><string>The Squeeze</string>
   <key>CFBundleIdentifier</key><string>life.tanggang.squeeze</string>
-  <key>CFBundleVersion</key><string>0.3.0</string>
-  <key>CFBundleShortVersionString</key><string>0.3.0</string>
+  <key>CFBundleVersion</key><string>0.2.0</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>TheSqueeze</string>
   <key>CFBundleIconFile</key><string>icon</string>
@@ -52,6 +53,14 @@ def make_icns() -> bytes:
     return out.getvalue()
 readme = """How to open The Squeeze on a Mac
 
+The free install is the Terminal line on gpu.tanggang.life:
+
+   curl -fsSL https://gpu.tanggang.life/install.sh | sh
+
+That puts The Squeeze in ~/.squeeze and starts it. A browser zip is blocked by
+Gatekeeper because the app is not signed by Apple. Do not pay for that.
+
+If you already have this zip:
 1. Double-click the zip if it didn't unpack itself, then drag "The Squeeze" into Applications.
 2. Double-click The Squeeze. macOS will say it can't check the app for malware, because the app
    isn't signed by Apple. Click Done (not Move to Trash).

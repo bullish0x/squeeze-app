@@ -41,7 +41,16 @@ fn lane_url(hub: &str, ticket: &str) -> String {
     let base = if let Some(rest) = hub.strip_prefix("https://") { format!("wss://{rest}") }
                else if let Some(rest) = hub.strip_prefix("http://") { format!("ws://{rest}") }
                else { format!("wss://{hub}") };
+    // Query stays until the hub reads the ticket from Authorization. See the app-fixes hub contract.
     format!("{base}/v1/lane?ticket={ticket}")
+}
+
+fn lane_request(hub: &str, ticket: &str) -> Result<tungstenite::handshake::client::Request, String> {
+    use tungstenite::client::IntoClientRequest;
+    let mut request = lane_url(hub, ticket).into_client_request().map_err(|e| e.to_string())?;
+    let value = format!("Bearer {ticket}").parse().map_err(|_| "bad ticket header".to_string())?;
+    request.headers_mut().insert("Authorization", value);
+    Ok(request)
 }
 
 /// Short reads, so the loop can notice a pause, a busy change or a fresh ticket within a second.
@@ -94,7 +103,7 @@ fn run(hub: &str, lane: &Lane) {
     loop {
         let (ticket, on) = { let s = lane.lock().unwrap(); (s.ticket.clone(), s.on) };
         let Some(mut ticket) = ticket.filter(|t| on && expires(t) > now() + 30) else { thread::sleep(Duration::from_secs(1)); continue };
-        let mut socket = match tungstenite::connect(lane_url(hub, &ticket)) {
+        let mut socket = match lane_request(hub, &ticket).and_then(|req| tungstenite::connect(req).map_err(|e| e.to_string())) {
             Ok((socket, _)) => socket,
             Err(_) => {
                 // Hub unreachable or the ticket was refused: wait, then try again with whatever ticket is newest.

@@ -13,7 +13,7 @@ network can connect to it.
 
 | Where | When | Why |
 |---|---|---|
-| The hub, `https://gpu.tanggang.life` | While the app is open | Join, check in, fetch work and hand in results |
+| The hub, `https://gpu.tanggang.life` | While the app is open | Join, check in, fetch work and hand in results. About once a day the window also asks the hub (or, until the hub publishes it, GitHub's latest release tag) whether a newer app exists, then points updates at gpu.tanggang.life |
 | Ollama on this computer (`127.0.0.1:11434`, or the address in Settings or `OLLAMA_HOST`) | While squeezing | Runs the AI jobs |
 | `ollama.com` | Only if Ollama is missing and you agree to install it | Downloads Ollama's official installer |
 | `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |
@@ -57,7 +57,7 @@ carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sen
 | Settings | `%APPDATA%\TangGangSqueeze` | `~/Library/Application Support/TangGangSqueeze` | `~/.config/TangGangSqueeze` |
 | Downloads for Pictures and Upscaling | `%LOCALAPPDATA%\TangGangSqueeze` | `~/Library/Application Support/TangGangSqueeze/work` | `~/.local/share/TangGangSqueeze` |
 
-- **Settings folder:** `config.json` (hub address, your key, name, limits and switches), `activity.json` (when
+- **Settings folder:** `config.json` (hub address, your key, name, limits and switches; written in one step and, on Mac and Linux, readable only by you), `activity.json` (when
   work ran, kept 7 days by default, never sent anywhere), `guide-seen`, `window.lock` (macOS and Linux) and
   `webview/` (the window's own browser data).
 - **Downloads folder:** `runners/`, `models/`, `downloads/` and `catalog.json`. Empty unless you switch on
@@ -65,20 +65,27 @@ carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sen
 - **Temporary folder:** one `squeeze-j…` folder per picture job, deleted when the job ends (and swept on the next
   start). While installing Ollama, its installer is downloaded there and deleted afterwards.
 - **Windows:** the first time it opens, the app copies itself to `%LOCALAPPDATA%\Programs\TangGangSqueeze` and
-  adds "The Squeeze" to the Start menu and the desktop.
+  adds "The Squeeze" to the Start menu and the desktop. A later download updates that same copy when you run it.
+- **macOS:** the Terminal install puts the app in `~/.squeeze`. On first open it can write an unsigned
+  `~/Applications/The Squeeze.app`. There is no paid Apple notarization.
 - **Linux:** it adds `~/.local/share/applications/life.tanggang.squeeze.desktop` and its icon to your app menu.
+  The Terminal install also keeps a copy in `~/.squeeze`.
 - **Ollama** keeps the models it downloads in its own folder, as it does for any other app.
 
 `SQUEEZE_CONFIG_DIR` and `SQUEEZE_DATA_DIR` move the two folders; `SQUEEZE_NO_INSTALL=1` skips the Start menu or
-app menu step.
+app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this computer; the live hub stays
+`https://gpu.tanggang.life` unless that value is an allowed hub.
 
 ## What it starts
 
 - **Ollama**, if it isn't running and "Start Ollama if it isn't running" is on. If Ollama is missing, the app
   asks first, then runs Ollama's official installer, only after Windows confirms it is signed by Ollama or
-  macOS confirms Apple's notarization. On Linux it runs `ollama.com/install.sh`, which asks for your password.
+  macOS confirms Apple's notarization. On Linux the window downloads Ollama's GitHub `install.sh`, checks it
+  against that release's `sha256sum.txt`, then asks for your password. The script still fetches Ollama's
+  own bundles the way Ollama's installer does.
 - **Small system tools** that read your hardware and whether you're busy: `nvidia-smi`, `rocm-smi`, PowerShell
-  (Windows), `sysctl`, `ioreg` and `pmset` (macOS), `xprintidle` and `date` (Linux).
+  (Windows), `sysctl`, `ioreg`, `pmset` and `date` (macOS), `loginctl`, `xprintidle`, `xprop`, `df` and `date` (Linux).
+  If idle time cannot be measured, The Squeeze waits instead of treating the computer as idle.
 - **`sd-cli` and `realesrgan-ncnn-vulkan`**, only for picture jobs you switched on, at low priority, one job at a time.
 - **Your web browser**, when you click a link in the window.
 
@@ -100,7 +107,7 @@ Without the window (servers), edit `config.json`: `"answer_ask": false`, `"squee
 
 1. Close the window.
 2. Delete the app: on Windows, `%LOCALAPPDATA%\Programs\TangGangSqueeze` and the two "The Squeeze" shortcuts;
-   on macOS, drag The Squeeze to the Trash; on Linux, the `squeeze` file and the `.desktop` entry above.
+   on macOS, `~/.squeeze` and `~/Applications/The Squeeze.app`; on Linux, `~/.squeeze`, the `squeeze` file and the `.desktop` entry above.
 3. Delete the settings and downloads folders listed under [What it writes](#what-it-writes).
 4. Ollama is a separate app. Uninstall it the usual way if you don't use it for anything else, or remove just
    the models with `ollama rm <model>`.

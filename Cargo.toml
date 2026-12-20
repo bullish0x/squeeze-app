@@ -1,6 +1,6 @@
 [package]
 name = "tanggang-squeeze"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "The Squeeze: the Tang Gang's pool of spare GPUs and CPUs"
 license = "Apache-2.0"
@@ -28,7 +28,7 @@ tao = { version = "0.38", default-features = false, features = ["rwh_06"], optio
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_Console",
-  "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+  "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
 
 # macOS needs an app menu, or Cmd+V (pasting the join code), Cmd+C and Cmd+Q do nothing.
 [target.'cfg(target_os = "macos")'.dependencies]
