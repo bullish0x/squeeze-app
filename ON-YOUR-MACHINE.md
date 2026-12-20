@@ -86,7 +86,7 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
   own bundles the way Ollama's installer does.
 - **Small system tools** that read your hardware and whether you're busy: `nvidia-smi`, `rocm-smi`, PowerShell
   (Windows), `sysctl`, `ioreg`, `pmset` and `date` (macOS), `loginctl`, `xprintidle`, `xprop`, `df` and `date` (Linux).
-  NVIDIA GPU utilization and VRAM use shown in the window are sampled locally with `nvidia-smi`.
+  NVIDIA GPU utilization and VRAM use shown in the window are sampled locally with `nvidia-smi`. The window also keeps up to 31 successful job timings per type in memory during the current session. The timing summary is never written to disk or sent to the hub.
   If idle time cannot be measured, The Squeeze waits instead of treating the computer as idle.
 - **`sd-cli` and `realesrgan-ncnn-vulkan`**, only for picture jobs you switched on, at low priority, one job at a time.
 - **Your web browser**, when you click a link in the window.

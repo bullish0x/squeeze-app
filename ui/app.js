@@ -309,6 +309,14 @@ function renderRail() {
     const [load, used, total] = S.gpu_usage;
     html += `<p class="muted">System-wide GPU use · ${load}% · ${(used / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} GiB VRAM</p>`;
   }
+  const timingLabels = { "http.check": "Link checks", "ollama.chat": "Archive model jobs", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
+  const timings = Array.isArray(S.timings) ? S.timings : [];
+  if (timings.length) {
+    html += `<div class="runs"><h3>Observed job times</h3>
+      <p class="muted">Median processing time from up to 31 successful jobs per type in your latest session. Inputs, model warm-up, and other activity can affect these times.</p>
+      ${timings.map(({kind, samples, median_ms}) =>
+        `<p>${esc(timingLabels[kind] || kind)} · ${median_ms < 1000 ? `${Math.round(median_ms)} ms` : `${(median_ms / 1000).toFixed(1)} s`} · ${samples} ${samples === 1 ? "sample" : "samples"}</p>`).join("")}</div>`;
+  }
   if (S.models && S.models.detail) html += `<p class="muted">${esc(S.models.detail)}</p>`;
   if (tiers.innerHTML !== html) tiers.innerHTML = html;
   renderActivity();

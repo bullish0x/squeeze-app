@@ -1110,6 +1110,13 @@ fn lend(mut config: Config) -> ! {
                     eprintln!("Could not save the hourly completion count: {e}");
                 }
                 session_done += 1;
+                if engine() {
+                    // Only a job kind and its elapsed time cross the engine-to-window pipe.
+                    let kind = job["kind"].as_str().unwrap_or_default();
+                    if matches!(kind, "http.check" | "ollama.chat" | "member.image" | "member.upscale") {
+                        println!("@timing {kind} {}", (seconds * 1000.0).round() as u64);
+                    }
+                }
                 live(&format!("  Done in {seconds:.0} s at {} · {session_done} oranges this session", clock()));
                 if session_done % 10 == 1 { print!("\r{:<78}\r", ""); show(&v["me"]); }
             }

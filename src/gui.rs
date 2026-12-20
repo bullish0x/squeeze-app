@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -48,6 +48,7 @@ struct Shared {
     events: VecDeque<Event>,
     keep_days: u32,
     session_done: u32,
+    timings: BTreeMap<&'static str, VecDeque<u64>>,
     gpu: String,
     vram_mb: u64,
     failed: Option<String>,
@@ -427,6 +428,7 @@ impl App {
         let generation = {
             let mut s = self.shared.lock().unwrap();
             s.failed = None; s.exited = false; s.session_done = 0; s.title = "The Squeeze · starting".into(); s.progress = None;
+            s.timings.clear();
             s.generation += 1;
             s.generation
         };
@@ -816,6 +818,9 @@ impl App {
             "update_status": s.update_status,
             "hub_health": s.hub_health,
             "gpu_usage": s.gpu_usage,
+            "timings": s.timings.iter().map(|(&kind, samples)| {
+                json!({"kind": kind, "samples": samples.len(), "median_ms": median_ms(samples)})
+            }).collect::<Vec<_>>(),
             "os": std::env::consts::OS,
             "installed_note": self.installed_note,
             "guide_seen": guide_seen(),
@@ -892,12 +897,37 @@ fn add_event(s: &mut Shared, text: String) {
     save_activity(&s.events, days);
 }
 
-/// Turns what the engine prints into the window's own words. Terminal-only lines are dropped.
+fn median_ms(samples: &VecDeque<u64>) -> Option<f64> {
+    let mut sorted: Vec<_> = samples.iter().copied().collect();
+    sorted.sort_unstable();
+    let middle = sorted.len() / 2;
+    let high = *sorted.get(middle)? as f64;
+    Some(if sorted.len() % 2 == 0 { (high + sorted[middle - 1] as f64) / 2.0 } else { high })
+}
+
+/// Turns engine output into window state. Terminal-only lines are dropped.
 fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
     let line = raw.trim();
     if line.is_empty() { return; }
     let mut s = shared.lock().unwrap();
     let event = |s: &mut Shared, text: String| add_event(s, text);
+    if let Some(timing) = line.strip_prefix("@timing ") {
+        if let Some((kind, ms)) = timing.split_once(' ') {
+            let kind = match kind {
+                "http.check" => "http.check",
+                "ollama.chat" => "ollama.chat",
+                "member.image" => "member.image",
+                "member.upscale" => "member.upscale",
+                _ => return,
+            };
+            if let Ok(ms) = ms.parse::<u64>() {
+                let samples = s.timings.entry(kind).or_default();
+                if samples.len() == 31 { samples.pop_front(); }
+                samples.push_back(ms);
+            }
+        }
+        return;
+    }
     if let Some(t) = line.strip_prefix("@title ") { s.title = t.into(); return; }
     if let Some(t) = line.strip_prefix("@fail ") { s.failed = Some(t.into()); return; }
     if let Some(t) = line.strip_prefix("@progress ") {
@@ -954,4 +984,27 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
     else if let Some(tier) = text.strip_prefix("You're in the Squeeze, juicer. This computer joins as: ") { format!("Joined the Squeeze as {}", tier.trim_end_matches('.')) }
     else { return };
     event(&mut s, say);
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+
+    #[test]
+    fn timings_keep_recent_samples_separately_and_take_the_median() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        assert_eq!(median_ms(&VecDeque::new()), None);
+        for ms in 0..40 {
+            take_line(&shared, &format!("@timing ollama.chat {ms}"));
+        }
+        take_line(&shared, "@timing http.check 500");
+        take_line(&shared, "@timing http.check 100");
+        take_line(&shared, "@timing unknown 10");
+        take_line(&shared, "@timing http.check invalid");
+        let s = shared.lock().unwrap();
+        assert_eq!(s.timings.len(), 2);
+        assert_eq!(s.timings["ollama.chat"].len(), 31);
+        assert_eq!(median_ms(&s.timings["ollama.chat"]), Some(24.0));
+        assert_eq!(median_ms(&s.timings["http.check"]), Some(300.0));
+    }
 }

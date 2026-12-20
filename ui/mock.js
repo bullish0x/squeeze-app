@@ -33,6 +33,7 @@
     version: "0.4.1", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
     test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: q.get("theme") || "" },
   };
+  if (q.has("timings")) state.timings = [{kind: "http.check", samples: 11, median_ms: 326}, {kind: "ollama.chat", samples: 6, median_ms: 23580}];
   if (q.has("impact")) state.me.impact = { jobs: 24, seconds: 3960, leads: 3, findings: 1, week_jobs: 10, week_seconds: 1260, week_leads: 2, week_findings: 1, by_type: [{ type: "links", jobs: 24 }] };
   if (q.has("metal")) Object.assign(state, { gpu: "Apple M4 · 24 GiB", vram_mb: 24576, backend: "metal", tier: 3 });
   state.hub_health = "Connected";
