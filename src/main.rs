@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 mod gui;
 mod lane;
 mod runner;
+mod update;
 
 pub(crate) const DEFAULT_HUB: &str = "https://gpu.tanggang.life";
 
@@ -824,8 +825,18 @@ fn lend(mut config: Config) -> ! {
         }
         Err(e) => announce_to(&mut last_reason, &format!("Waiting: {}", hub_error(&e))),
     }
+    // In a terminal, say once a day when a newer release is out. The window shows its own banner instead.
+    let mut update_at: Option<Instant> = None;
     loop {
         config = load_config().unwrap_or(config);
+        if !engine() && update_at.is_none_or(|t| t.elapsed() > Duration::from_secs(86_400)) {
+            update_at = Some(Instant::now());
+            if let Some(release) = update::newer(&config.hub) {
+                println!("[{}] A new version of The Squeeze, v{}, is out (you have v{}). Get it from {}",
+                         &clock()[..5], release.version, env!("CARGO_PKG_VERSION"), release.url);
+                println!("        {}", update::how());
+            }
+        }
         if hardware_at.elapsed() > Duration::from_secs(600) {
             hardware = detect_hardware();
             if config.vram_cap_mb > 0 && hardware.vram_mb > config.vram_cap_mb { hardware.vram_mb = config.vram_cap_mb; }
