@@ -30,7 +30,7 @@
       { name: "upscale", label: "Upscaling", possible: true, hub_open: true, model: "Real-ESRGAN x4plus", ready: false, missing: 45474481, total: 45474481, program: "upscaler" },
       { name: "3d", label: "3D models", why: "Coming later" },
     ],
-    version: "0.4.1", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
+    version: "0.4.2", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
     test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: q.get("theme") || "" },
   };
   if (state.state === "join") { state.configured = false; state.config = null; state.me = null; state.events = []; }
@@ -43,7 +43,7 @@
     if (m.cmd === "start" || m.cmd === "again") { state.state = "starting"; state.failed = null; push(); setTimeout(() => { state.state = "squeezing"; push(); }, 1500); }
     else if (m.cmd === "stop") { state.state = "ready"; state.events.unshift(ev(0, "Stopped")); push(); }
     else if (m.cmd === "config") { state.config = m.config; push(); }
-    else if (m.cmd === "name") { state.me.username = m.name || null; state.name_msg = [true, `Saved. You're @${m.name} #4821 on the board.`]; push(); }
+    else if (m.cmd === "name") { state.me.username = m.name || null; state.name_msg = [true, m.name ? `Saved. You're @${m.name} #4821 on the board.` : "Name removed. You're Juicer #4821 on the board."]; push(); }
     else if (m.cmd === "clear_activity") { state.events = []; push(); }
     else if (m.cmd === "join") { state.state = "getting ready"; push(); setTimeout(() => { state.state = "ready"; state.configured = true; state.ready_note = "Ollama and the archive model are ready. Press Start when you want this computer to squeeze."; push(); }, 800); }
     else if (m.cmd === "open") console.log("open", m.url);

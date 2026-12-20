@@ -3,6 +3,12 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## 0.4.2
+
+- The window shows who you are on the leaderboard: your name and install tag (`@name #a1b2`), or `Juicer #a1b2`
+  when you haven't picked a name. Juicers without a name are now listed on the board under that tag.
+- "To pass" on the standing line names an unnamed juicer by its tag instead of a question mark.
+
 ## 0.4.1 (2026-12-20)
 
 - Update notice everywhere: the window and the terminal both check GitHub Releases, the official source, about once

@@ -629,7 +629,7 @@ impl App {
                     let mut s = shared.lock().unwrap();
                     if s.me.is_object() { s.me["username"] = v["username"].clone(); }
                     let tag = s.me["tag"].as_str().map(|t| format!(" #{t}")).unwrap_or_default();
-                    (true, if v["username"].is_null() { "Name removed. You squeeze unnamed.".into() } else { format!("Saved. You're @{}{tag} on the board.", v["username"].as_str().unwrap_or("")) })
+                    (true, if v["username"].is_null() { format!("Name removed. You're Juicer{tag} on the board.") } else { format!("Saved. You're @{}{tag} on the board.", v["username"].as_str().unwrap_or("")) })
                 }
                 Err(ureq::Error::Status(_, r)) => {
                     let v: Value = r.into_json().unwrap_or_default();

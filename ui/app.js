@@ -227,12 +227,14 @@ function renderStanding(me) {
   if (!S.me) { box.innerHTML = ""; return; }
   const badges = (me.badges || []).map((b) => b.label).filter(Boolean);
   const streak = me.streak || 0;
-  let html = badges.map((b) => `<span class="badge"><i></i>${esc(b)}</span>`).join("");
+  // Who you are on the public board: your name, or "Juicer" when you have none, plus your install tag.
+  const who = me.tag ? `<span class="badge who" title="Find yourself on the leaderboard with this">${me.username ? "@" + esc(me.username) : "Juicer"} #${esc(me.tag)}</span>` : "";
+  let html = who + badges.map((b) => `<span class="badge"><i></i>${esc(b)}</span>`).join("");
   if (streak > 1) html += `<span class="badge streak">${streak}-day streak</span>`;
   const w = me.week || {}, next = w.next && typeof w.next === "object" ? w.next : null;
   let text;
   if (w.rank === 1) text = `#1 this week with ${w.oranges} oranges. Hold the top spot.`;
-  else if (w.rank != null && next) text = `#${w.rank} this week · ${plural(next.gap || 1)} to pass @${esc(next.name || "?")}`;
+  else if (w.rank != null && next) text = `#${w.rank} this week · ${plural(next.gap || 1)} to pass ${next.name ? "@" + esc(next.name) : next.tag ? "Juicer #" + esc(next.tag) : "the juicer ahead"}`;
   else if (w.rank != null) text = `#${w.rank} this week`;
   else if (next) text = `Squeeze ${plural(next.gap || 1)} to join this week's board`;
   else text = "Squeeze an orange to get on this week's board";
@@ -440,7 +442,7 @@ function buildSettings() {
   const keepLabel = (d) => (d === 1 ? "1 day" : `${d} days`);
   const keep = [1, 7, 30, 90].map((d) => `<option value="${d}"${c.keep_activity_days === d ? " selected" : ""}>${keepLabel(d)}</option>`).join("");
   const me = S.me || {};
-  const tag = me.tag ? ` Your tag #${esc(me.tag)} shows beside it.` : "";
+  const tag = me.tag ? ` Your tag is #${esc(me.tag)}. Without a name you're listed as Juicer #${esc(me.tag)}.` : "";
   const askHint = tierOfMb(effective) < 2 ? "Needs Mid GPU or better, so this computer won't be asked yet" : "While squeezing, write answers for Ask the archive";
 
   cols.innerHTML = `
