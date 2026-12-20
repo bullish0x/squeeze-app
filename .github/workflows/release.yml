@@ -74,8 +74,30 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { path: dist, merge-multiple: true }
+      # Release notes come from this version's section of CHANGELOG.md. A tag without one fails here,
+      # so every release says what changed.
+      - name: Release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^## / { if (on) exit; on = ($2 == v) ; next }
+            on { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no '## $version' section. Add one, then tag again."
+            exit 1
+          fi
+          cat >> notes.md <<EOF
+
+          **Install or update.** Windows: download \`squeeze-windows.exe\` and run it (blue warning: More info, then Run anyway). Mac and Linux: paste \`curl -fsSL https://gpu.tanggang.life/install.sh | sh\` into Terminal. Your settings stay.
+
+          **Check a download** against \`SHA256SUMS\`, or with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`. Built by GitHub Actions from $GITHUB_SHA.
+          EOF
+          cat notes.md
       - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
       # GitHub's free plans record provenance for public repositories only.
       - if: github.event.repository.visibility == 'public'
@@ -88,4 +110,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "The Squeeze $GITHUB_REF_NAME" \
-            --notes "Built by GitHub Actions from $GITHUB_SHA. Check a download with SHA256SUMS, or with: gh attestation verify <file> --repo $GITHUB_REPOSITORY"
+            --notes-file notes.md

@@ -1,8 +1,9 @@
 # Changelog
 
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
+The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
-## 0.4.1 (not released yet)
+## 0.4.1 (2026-12-20)
 
 - Update notice everywhere: the window and the terminal both check GitHub Releases, the official source, about once
   a day (the hub's answer is the fallback). When a newer version is out, the window shows a banner and the terminal
