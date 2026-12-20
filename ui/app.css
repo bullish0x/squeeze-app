@@ -242,6 +242,7 @@ button:disabled { cursor: default; }
   background: #111114; color: #f4f4f6; font-weight: 800; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase;
 }
 .standing .badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
+.standing .badge.who { text-transform: none; letter-spacing: .02em; font-size: 12.5px; }
 .standing .badge.streak { background: transparent; box-shadow: inset 0 0 0 1.5px #111114; color: #111114; }
 .nw { white-space: nowrap; }
 .standing .nudge { flex-basis: 100%; text-align: left; }

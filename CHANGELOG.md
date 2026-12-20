@@ -9,6 +9,7 @@ The release workflow copies the `## X.Y.Z` section below into that release's not
 - Pausing takes effect before model preparation. The hourly limit survives a restart, and failed work no longer appears as a success.
 - The app retries temporary delivery errors using the same job lease. Compatible installations can opt in to work notifications while standing by.
 - Filter activity and check connection status, recent job timings and supported NVIDIA memory readings. Timings use actual successful jobs and stay in memory.
+- Identify yourself and unnamed members on the leaderboard by install tag.
 - See contribution totals for newly tracked work and check release notes from Settings.
 
 ## 0.4.1 (2026-12-20)
