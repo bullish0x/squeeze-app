@@ -372,7 +372,7 @@ fn sync_archive_models(config: &Config, tier: u64, pull: bool) -> Result<Vec<Val
     let usable = usable_for_tier(&needs, tier);
     if usable.is_empty() { return Ok(Vec::new()); }
     if pull { ensure_ollama(); }
-    let mut local = local_models().map_err(|e| e)?;
+    let mut local = local_models()?;
     let missing = missing_for_tier(&local, &usable);
     if !missing.is_empty() {
         if !pull { return Err(format!("Missing models: {}.", missing.join(", "))); }
@@ -383,7 +383,7 @@ fn sync_archive_models(config: &Config, tier: u64, pull: bool) -> Result<Vec<Val
                 println!("{model} has a newer build; updating it.");
             }
             pull_model(model)?;
-            local = local_models().map_err(|e| e)?;
+            local = local_models()?;
         }
         let still = missing_for_tier(&local, &usable);
         if !still.is_empty() { return Err(format!("Still missing: {}.", still.join(", "))); }
