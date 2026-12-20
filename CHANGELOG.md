@@ -3,7 +3,7 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
-## Unreleased
+## 0.5.0 (2026-12-20)
 
 - Choose Light, Balanced, Full or Custom. Apple silicon now uses the same memory allowance for the tier preview and work selection.
 - Pausing takes effect before model preparation. The hourly limit survives a restart, and failed work no longer appears as a success.
