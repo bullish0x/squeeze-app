@@ -13,7 +13,8 @@ network can connect to it.
 
 | Where | When | Why |
 |---|---|---|
-| The hub, `https://gpu.tanggang.life` | While the app is open | Join, check in, fetch work and hand in results. About once a day the window also asks the hub (or, until the hub publishes it, GitHub's latest release tag) whether a newer app exists, then points updates at gpu.tanggang.life |
+| The hub, `https://gpu.tanggang.life` | While the app is open | Join, check in, fetch work and hand in results. If GitHub can't be reached, it is also asked for the newest app version (see the next row) |
+| `api.github.com` | About once a day while the window is open or the terminal is squeezing | Reads the newest release of this app (`bullish0x/squeeze-app`), the official source of every version. If GitHub can't be reached it asks the hub's `/v1/app` instead. When a newer version exists, the window shows a banner and the terminal prints a line, both pointing at that GitHub release. Nothing is downloaded or installed for you |
 | Ollama on this computer (`127.0.0.1:11434`, or the address in Settings or `OLLAMA_HOST`) | While squeezing | Runs the AI jobs |
 | `ollama.com` | Only if Ollama is missing and you agree to install it | Downloads Ollama's official installer |
 | `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |

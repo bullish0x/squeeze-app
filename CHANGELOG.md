@@ -2,7 +2,13 @@
 
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 
-## 0.4.0 (not released yet)
+## 0.4.1 (not released yet)
+
+- Update notice everywhere: the window and the terminal both check GitHub Releases, the official source, about once
+  a day (the hub's answer is the fallback). When a newer version is out, the window shows a banner and the terminal
+  prints a line with the release link and how to install it.
+
+## 0.4.0 (2026-12-20)
 
 The first release after the numbering mix-up below. It is numbered above every build members may already have.
 

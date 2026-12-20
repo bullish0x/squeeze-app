@@ -832,50 +832,15 @@ fn end_engine(mut child: Child) {
     let _ = child.wait();
 }
 
-fn version_newer(latest: &str, current: &str) -> bool {
-    let parts = |s: &str| s.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
-    let (l, c) = (parts(latest), parts(current));
-    for i in 0..l.len().max(c.len()) {
-        let (a, b) = (l.get(i).copied().unwrap_or(0), c.get(i).copied().unwrap_or(0));
-        if a > b { return true; }
-        if a < b { return false; }
-    }
-    false
-}
-
-fn update_url() -> &'static str { "https://gpu.tanggang.life" }
-
-fn published_version() -> Option<String> {
-    let hub = super::load_config().map(|c| c.hub).unwrap_or_else(|| super::DEFAULT_HUB.into());
-    let hub = hub.trim_end_matches('/');
-    if let Ok(response) = super::agent(15).get(&format!("{hub}/v1/app")).call() {
-        if let Ok(body) = response.into_json::<Value>() {
-            if let Some(v) = body["version"].as_str() { return Some(v.trim_start_matches(['v', 'V']).to_string()); }
-        }
-    }
-    // Until the hub publishes /v1/app, the GitHub tag is only a version number. The window never sends people to the zip.
-    let Ok(response) = super::agent(20).get("https://api.github.com/repos/bullish0x/squeeze-app/releases/latest")
-        .set("Accept", "application/vnd.github+json").call() else { return None };
-    let Ok(body): Result<Value, _> = response.into_json() else { return None };
-    body["tag_name"].as_str().map(|t| t.trim_start_matches(['v', 'V']).to_string())
-}
-
 fn maybe_check_release(shared: &Arc<Mutex<Shared>>) {
     let mut s = shared.lock().unwrap();
     if s.update_checked.map(|t| t.elapsed() < Duration::from_secs(86_400)).unwrap_or(false) { return; }
     s.update_checked = Some(Instant::now());
     drop(s);
-    let Some(latest) = published_version() else { return };
-    let current = env!("CARGO_PKG_VERSION");
-    let mut s = shared.lock().unwrap();
-    s.update = version_newer(&latest, current).then(|| json!({
-        "version": latest,
-        "url": update_url(),
-        "how": match std::env::consts::OS {
-            "macos" | "linux" => "curl -fsSL https://gpu.tanggang.life/install.sh | sh",
-            _ => "Download squeeze-windows.exe from gpu.tanggang.life, then More info → Run anyway.",
-        },
-    }));
+    let hub = super::load_config().map(|c| c.hub).unwrap_or_else(|| super::DEFAULT_HUB.into());
+    // Only a version number and the release page link come back. Nothing is downloaded or run.
+    let update = super::update::newer(&hub).map(|r| json!({ "version": r.version, "url": r.url, "how": super::update::how() }));
+    shared.lock().unwrap().update = update;
 }
 
 fn model_status(needs: &Value, tier: u64) -> Value {
@@ -961,22 +926,4 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
     else if let Some(tier) = text.strip_prefix("You're in the Squeeze, juicer. This computer joins as: ") { format!("Joined the Squeeze as {}", tier.trim_end_matches('.')) }
     else { return };
     event(&mut s, say);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn newer_versions_compare_by_number() {
-        assert!(version_newer("0.2.0", "0.1.0"));
-        assert!(!version_newer("0.1.0", "0.2.0"));
-        assert!(!version_newer("0.2.0", "0.2.0"));
-        assert!(version_newer("0.2.1", "0.2.0"));
-    }
-
-    #[test]
-    fn updates_open_the_hub() {
-        assert_eq!(update_url(), "https://gpu.tanggang.life");
-    }
 }
