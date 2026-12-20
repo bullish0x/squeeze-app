@@ -53,7 +53,13 @@ button:disabled { cursor: default; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* ---------- frame ---------- */
-.app { height: 100vh; display: grid; grid-template-rows: 72px 1fr; }
+.app { height: 100vh; display: grid; grid-template-rows: 72px auto 1fr; }
+.update-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 8px 20px; font-size: 14px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.update-banner[hidden] { display: none; }
+.update-banner a { font-weight: 700; color: var(--orange); }
 
 .bar {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;

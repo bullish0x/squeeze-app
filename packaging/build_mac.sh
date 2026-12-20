@@ -4,7 +4,8 @@
 #   sh packaging/build_mac.sh [out-dir]        # default out-dir: target/mac-native
 #
 # Writes <out-dir>/squeeze-mac (the universal binary install.sh downloads) and
-# <out-dir>/squeeze-mac.zip (The Squeeze.app + How to open.txt, for the download button).
+# <out-dir>/squeeze-mac.zip (The Squeeze.app + How to open.txt). Members install
+# with: curl -fsSL https://gpu.tanggang.life/install.sh | sh
 # The app is ad-hoc signed (no Apple Developer ID), the same as the rcodesign build from Windows.
 # Needs: rustup, Xcode Command Line Tools, python3. Set SQUEEZE_JOBS to limit cargo's jobs.
 set -eu

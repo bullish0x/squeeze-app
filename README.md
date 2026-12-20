@@ -45,26 +45,26 @@ This repository is the desktop &amp; CLI app only: one Rust binary, `squeeze`, w
 | Platform | Download | Notes |
 | --- | --- | --- |
 | **Windows 10 / 11** | `squeeze-windows.exe` | First run: click **More info → Run anyway** (unsigned binary). |
-| **macOS 11+ (Universal)** | `squeeze-mac.zip` | First run: allow under **System Settings → Privacy &amp; Security**. |
+| **macOS 11+ (Universal)** | Terminal line on the site | `curl -fsSL https://gpu.tanggang.life/install.sh \| sh`. A browser zip is blocked by Gatekeeper. |
 | **Linux (x64 / arm64)** | `squeeze-linux-*` / `-cli` | Or run `curl -fsSL https://gpu.tanggang.life/install.sh \| sh` |
 
 The app uses [Ollama](https://ollama.com) to run AI models and offers to install it if missing. Nothing runs until you press **Start squeezing**, and closing the window stops work immediately.
 
 ## Verify Downloads
 
-Every release on the [Releases](../../releases) page is built by GitHub Actions from this repository via [`release.yml`](.github/workflows/release.yml).
+Every release on the [Releases](../../releases) page is built by GitHub Actions from this repository via [`release.yml`](.github/workflows/release.yml). Members install from [gpu.tanggang.life](https://gpu.tanggang.life): Windows `squeeze-windows.exe` (unsigned; first run is **More info → Run anyway**), Mac and Linux `curl -fsSL https://gpu.tanggang.life/install.sh | sh`.
 
-1. **Compare the SHA-256 checksum** against the release's `SHA256SUMS`:
+1. **Compare the SHA-256 checksum** against the published sums once the hub lists them next to the Terminal line:
    - **Windows (PowerShell):** `Get-FileHash .\squeeze-windows.exe -Algorithm SHA256`
-   - **macOS:** `shasum -a 256 squeeze-mac.zip`
-   - **Linux:** `sha256sum squeeze-linux-x64`
+   - **macOS / Linux curl install:** `shasum -a 256 ~/.squeeze/squeeze` (Linux: `sha256sum ~/.squeeze/squeeze`)
+   - **Linux file download:** `sha256sum squeeze-linux-x64`
 2. **Verify signed build provenance** with the [GitHub CLI](https://cli.github.com):
 
    ```sh
    gh attestation verify squeeze-windows.exe --repo bullish0x/squeeze-app
    ```
 
-   This proves the binary was built by this repository's release workflow from the exact tagged commit. The downloads on [gpu.tanggang.life](https://gpu.tanggang.life) match the GitHub Release checksums.
+   This proves the binary was built by this repository's release workflow from the exact tagged commit. The curl installer itself should refuse a download that does not match the published hash; that check lives on the hub.
 
 ## Build it yourself
 
@@ -82,7 +82,8 @@ On Linux, the windowed build requires WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev libg
 `squeeze` with no arguments opens the window. Without a display, or with a subcommand, it runs in the terminal:
 
 ```sh
-squeeze setup --code SQZ-XXXX    # join this computer
+squeeze setup --code SQZ-XXXX    # join this computer and get ready
+squeeze join --code SQZ-XXXX     # same as the window's Join: register, prepare, then wait
 squeeze run                      # squeeze until you stop it
 squeeze status | pause | resume
 squeeze add images | remove images

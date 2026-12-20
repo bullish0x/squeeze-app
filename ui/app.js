@@ -13,7 +13,7 @@ const CAPS = [3000, 7000, 11000, 18000];
 // First run shows one short screen; How it works opens the full four-step guide.
 let guideFull = false;
 const guideSteps = () => (guideFull ? GUIDE.length : 1);
-const MODE = { ready: 0, starting: 1, "standing by": 2, squeezing: 3, paused: 4, "in line": 5, stopped: 6, join: 2 };
+const MODE = { ready: 0, starting: 1, "getting ready": 1, "standing by": 2, squeezing: 3, paused: 4, "in line": 5, stopped: 6, join: 2 };
 const WORKING = new Set(["starting", "standing by", "squeezing", "in line"]);
 
 function send(cmd, extra = {}) {
@@ -46,9 +46,12 @@ function dayLabel(day, today) {
 const onWindows = () => !S || !S.os || S.os === "windows";
 const MENU_STEP = {
   windows: "The Squeeze adds itself to your Start menu.",
-  macos: "The Squeeze opens from your Applications folder.",
-  linux: "The Squeeze adds itself to your app menu.",
+  macos: "After the Terminal install, The Squeeze lives in ~/.squeeze and can open from ~/Applications.",
+  linux: "The Squeeze adds itself to your app menu. The Terminal install also keeps a copy in ~/.squeeze.",
 };
+function usableMb(mb, backend) {
+  return backend === "metal" ? Math.floor((mb || 0) * 2 / 3) : (mb || 0);
+}
 const shortGpu = (g) => g.replace(/^NVIDIA GeForce |^NVIDIA |^AMD Radeon |^Intel\(R\) /, "");
 function hoursText(h) { return h == null ? null : h < 10 ? h.toFixed(1) : String(Math.round(h)); }
 
@@ -155,14 +158,15 @@ function setText(el, text, animate) {
 }
 
 function chipWord(st) {
-  return { squeezing: "Squeezing", "standing by": "Waiting for work", starting: "Waiting for work", paused: "Paused", "in line": "In line", stopped: "Needs attention" }[st] || "Ready";
+  return { squeezing: "Squeezing", "standing by": "Waiting for work", starting: "Waiting for work", "getting ready": "Getting models",
+    paused: "Paused", "in line": "In line", stopped: "Needs attention" }[st] || "Ready";
 }
 
 function detailText() {
   const st = S.state, ev = S.events || [];
   if (S.failed) return S.failed;
   if (S.exited) return "The Squeeze stopped unexpectedly. Start it again, or see Help.";
-  if (st === "ready") return "Press Start to add this computer's spare power to the pool. Nothing runs until you do.";
+  if (st === "ready") return S.ready_note || "Press Start to add this computer's spare power to the pool. Nothing runs until you do.";
   if (S.progress) return `Downloading ${S.progress[1]}. This happens once.`;
   if (st === "squeezing") return `Reading the archive on your GPU${S.tier != null ? `, ${TIERS[Math.min(S.tier, 4)]} tier` : ""}. Stop any time, or close this window.`;
   if (st === "standing by") return "Ready and waiting. Oranges arrive when a jug has work for this computer.";
@@ -171,12 +175,29 @@ function detailText() {
     return `The alpha has ${seats} seats for now, and they're all squeezing. You're #${place} in line, and your seat opens on its own when someone steps away. More seats open in steps as results come in. Keep this window open.`;
   }
   if (st === "paused") { const last = ev[0] ? ev[0].text : ""; return last ? `${last}. It carries on by itself.` : "Paused for now. It carries on by itself."; }
+  if (st === "getting ready") {
+    const last = ev.find((e) => e.text.startsWith("Getting ready")) || ev[0];
+    return last ? `${last.text}. Downloads finish here before any archive work starts.` : "Downloading the models this tier needs before archive work starts.";
+  }
   return "Checking Ollama and the model…";
 }
 
 function renderMain() {
   const st = S.state;
-  const head = { squeezing: "Squeezing", "standing by": "Standing by", paused: "Paused", stopped: "Stopped", ready: "Ready", "in line": "In line" }[st] || "Getting ready";
+  const head = { squeezing: "Squeezing", "standing by": "Standing by", paused: "Paused", stopped: "Stopped", ready: "Ready", "in line": "In line", "getting ready": "Getting ready" }[st] || "Starting";
+  const banner = $("#update-banner");
+  if (banner) {
+    const up = S.update;
+    if (up && up.version) {
+      banner.hidden = false;
+      banner.innerHTML = `<span>A new version of The Squeeze is available: <strong>v${esc(up.version)}</strong> (you have v${esc(S.version || "")}).</span>
+        <a href="${esc(up.url || "https://gpu.tanggang.life")}" data-open>Get the update</a>
+        ${up.how ? `<div class="muted">${esc(up.how)}</div>` : ""}`;
+    } else {
+      banner.hidden = true;
+      banner.textContent = "";
+    }
+  }
   setText($("#headline"), head, shownHead !== "" && shownHead !== head);
   shownHead = head;
   const detail = detailText();
@@ -259,9 +280,10 @@ function renderRail() {
   gpu.title = S.gpu || "";
   const tiers = $("#tiers");
   const ladder = Array.isArray(S.ladder) ? S.ladder : null;
-  const html = ladder && ladder.length && S.tier != null
+  let html = ladder && ladder.length && S.tier != null
     ? trackHtml(ladder, S.tier) + runsHtml(ladder, S.tier)
     : `<p class="muted">Checking which tier this computer is…</p>`;
+  if (S.models && S.models.detail) html += `<p class="muted">${esc(S.models.detail)}</p>`;
   if (tiers.innerHTML !== html) tiers.innerHTML = html;
   renderActivity();
 }
@@ -318,7 +340,7 @@ function guideBody(n) {
   ].join("");
   if (n === 1) {
     const ladder = Array.isArray(S && S.ladder) && S.ladder.length ? S.ladder : FALLBACK_LADDER;
-    const mine = S && S.tier != null ? S.tier : tierOfMb((S && S.vram_mb) || 0);
+    const mine = S && S.tier != null ? S.tier : tierOfMb(usableMb((S && S.vram_mb) || 0, S && S.backend));
     const all = me.jobs_done != null ? me.jobs_done : 0, hours = hoursText(me.hours_given) ?? "0";
     return `<div class="card" style="padding:16px 18px 14px">${trackHtml(ladder, mine)}
       <div class="legend"><div><span class="sw mine"></span>Your tier, set by how much memory this computer's graphics card has</div>
@@ -404,15 +426,16 @@ function buildSettings() {
   markTheme();
   const cols = $("#settings-cols");
   if (!c) { cols.innerHTML = `<p class="muted">Join the Squeeze first; settings appear once this computer has a code.</p>`; return; }
-  const vram = S.vram_mb || 0;
-  const real = tierOfMb(vram);
-  const effective = c.vram_cap_mb === 0 ? vram : Math.min(c.vram_cap_mb, Math.max(vram, 1));
+  const raw = S.vram_mb || 0;
+  const vram = usableMb(raw, S.backend);
+  const real = S.tier != null ? S.tier : tierOfMb(vram);
+  const effective = c.vram_cap_mb === 0 ? vram : usableMb(Math.min(c.vram_cap_mb, Math.max(raw, 1)), S.backend);
   const chosen = tierOfMb(effective);
   const cardName = (S.gpu || "").split(" · ")[0].replace("NVIDIA GeForce ", "");
-  const hint = vram > 0 ? `${esc(cardName)} · ${Math.floor((vram + 512) / 1024)} GB` : "No graphics card found";
+  const hint = raw > 0 ? `${esc(cardName)} · ${Math.floor((raw + 512) / 1024)} GB` : "No graphics card found";
   let opts = `<option value="auto"${c.vram_cap_mb === 0 ? " selected" : ""}>Auto (${TIERS[real]})</option>`;
   for (let t = real - 1; t >= 0; t--) opts += `<option value="${t}"${c.vram_cap_mb !== 0 && chosen === t ? " selected" : ""}>${TIERS[t]}</option>`;
-  const maxGb = Math.max(2, Math.floor((vram + 512) / 1024));
+  const maxGb = Math.max(2, Math.floor((raw + 512) / 1024));
   const gb = c.vram_cap_mb === 0 ? maxGb : Math.min(maxGb, Math.max(2, Math.floor((c.vram_cap_mb + 512) / 1024)));
   const keepLabel = (d) => (d === 1 ? "1 day" : `${d} days`);
   const keep = [1, 7, 30, 90].map((d) => `<option value="${d}"${c.keep_activity_days === d ? " selected" : ""}>${keepLabel(d)}</option>`).join("");
@@ -426,12 +449,17 @@ function buildSettings() {
     <div class="card rows" id="s-squeeze"></div>
     <h2>When to squeeze</h2>
     <div class="card rows">
-      ${row("Start when this computer is idle", "After 10 minutes idle. Stops when you're back.", sw("start_when_idle", c.start_when_idle))}
+      ${row("Start when this computer is idle", "After Start is waiting, begin on its own once the mouse and keyboard have been still.", sw("start_when_idle", c.start_when_idle))}
+      ${row("Pause when I come back", "While squeezing, wait until the computer is idle again.", sw("idle_only", c.idle_only))}
+      ${row("Idle minutes", "How long with no input before idle start or pause.", `<select class="field" id="s-idle-min" aria-label="Idle minutes">${[5, 10, 15, 30, 60].map((m) => `<option value="${m}"${c.idle_minutes === m ? " selected" : ""}>${m} min</option>`).join("")}</select>`)}
+      ${row("Squeeze hours", "Local time, e.g. 22-8. Blank means any time.", `<input class="field mono" id="s-hours" placeholder="22-8" spellcheck="false" value="${esc(c.hours || "")}">`)}
+      ${row("Oranges per hour", "0 means no limit", `<input class="field mono" id="s-max-hour" type="number" min="0" max="500" step="1" value="${c.max_jobs_per_hour || 0}" aria-label="Most oranges per hour">`)}
       ${row("Pause on battery", "Picks up again when you plug in", sw("pause_on_battery", c.pause_on_battery))}
       ${onWindows() ? row("Pause for games", "And other full-screen apps", sw("pause_for_games", c.pause_for_games)) : ""}
     </div>
     <h2>GPU</h2>
     <div class="card rows">
+      ${row("Use", "GPU, CPU, or both. A later hub check-in can refresh this without joining again.", `<select class="field" id="s-mode" aria-label="Use GPU or CPU"><option value="gpu"${c.mode === "gpu" ? " selected" : ""}>GPU</option><option value="cpu"${c.mode === "cpu" ? " selected" : ""}>CPU</option><option value="both"${!c.mode || c.mode === "both" ? " selected" : ""}>Both</option></select>`)}
       ${row("Tier", hint, `<select class="field" id="s-tier" aria-label="Tier">${opts}</select>`)}
       <div class="row stack">
         <div class="line"><div class="t" style="flex:1">GPU memory it may use</div><span class="gb" id="s-gb-label">${gb} of ${maxGb} GB</span></div>
@@ -531,7 +559,7 @@ function gbNote() {
   const r = $("#s-gb"); if (!r) return;
   const pct = r.max > r.min ? ((r.value - r.min) / (r.max - r.min)) * 100 : 100;
   r.style.setProperty("--fill", `${pct}%`);
-  const t = tierOfMb(c.vram_cap_mb === 0 ? S.vram_mb || 0 : c.vram_cap_mb);
+  const t = S.tier != null && c.vram_cap_mb === 0 ? S.tier : tierOfMb(usableMb(c.vram_cap_mb === 0 ? S.vram_mb || 0 : c.vram_cap_mb, S.backend));
   $("#s-gb-note").textContent = t === 0 ? "At this size no model fits, so this computer does link checks."
     : t === 1 ? "At this size this computer reads the text in pictures." : "Less memory can mean a lower tier and lighter work.";
 }
@@ -574,7 +602,6 @@ document.addEventListener("change", (e) => {
   if (t.matches(".switch input")) {
     const key = t.dataset.key;
     if (key === "squeeze_archive") saveConfig({ squeeze_archive: t.checked }, true);
-    else if (key === "start_when_idle") saveConfig({ start_when_idle: t.checked, idle_only: t.checked, idle_minutes: 10 });
     else saveConfig({ [key]: t.checked });
   } else if (t.id === "s-tier") {
     saveConfig({ vram_cap_mb: t.value === "auto" ? 0 : CAPS[+t.value] }, true);
@@ -583,6 +610,14 @@ document.addEventListener("change", (e) => {
     const max = +t.max, gb = +t.value;
     saveConfig({ vram_cap_mb: gb >= max ? 0 : gb * 1024 }, true);
     buildSettings();
+  } else if (t.id === "s-idle-min") {
+    saveConfig({ idle_minutes: +t.value });
+  } else if (t.id === "s-mode") {
+    saveConfig({ mode: t.value }, true);
+  } else if (t.id === "s-hours") {
+    saveConfig({ hours: t.value.trim() });
+  } else if (t.id === "s-max-hour") {
+    saveConfig({ max_jobs_per_hour: Math.max(0, Math.min(500, +t.value || 0)) });
   } else if (t.id === "s-keep") {
     saveConfig({ keep_activity_days: +t.value });
   } else if (t.id === "s-ollama") {

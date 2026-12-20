@@ -19,7 +19,7 @@
     me: { jobs_done: 184, hours_given: 6.4, tier: 2, username: q.get("named") ? "pulpfiction" : null, tag: "4821",
       badges: [{ label: "Founding juicer" }], streak: 4, week: { rank: 7, oranges: 31, next: { gap: 3, name: "zestlord" } } },
     ladder, tier: 2, gpu: "NVIDIA GeForce RTX 3080 · 10 GB", vram_mb: 10240, line: null,
-    config: { hub: "https://gpu.tanggang.life", token: "x", name: "", mode: "", max_jobs_per_hour: 0, idle_only: false, idle_minutes: 10, hours: "",
+    config: { hub: "https://gpu.tanggang.life", token: "x", name: "", mode: "both", max_jobs_per_hour: 0, idle_only: false, idle_minutes: 10, hours: "",
       paused: false, start_when_idle: false, pause_on_battery: true, pause_for_games: true, vram_cap_mb: 0, start_ollama: true, ollama: "",
       keep_activity_days: 7, theme: q.get("theme") || "", answer_ask: true, squeeze_archive: true, squeeze_images: q.get("member") === "ready", squeeze_upscale: false },
     // ?member=ready|downloading|error shows "What I squeeze" in that state.
@@ -30,7 +30,7 @@
       { name: "upscale", label: "Upscaling", possible: true, hub_open: true, model: "Real-ESRGAN x4plus", ready: false, missing: 45474481, total: 45474481, program: "upscaler" },
       { name: "3d", label: "3D models", why: "Coming later" },
     ],
-    version: "0.1.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(),
+    version: "0.4.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
     test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: q.get("theme") || "" },
   };
   if (state.state === "join") { state.configured = false; state.config = null; state.me = null; state.events = []; }
@@ -45,7 +45,7 @@
     else if (m.cmd === "config") { state.config = m.config; push(); }
     else if (m.cmd === "name") { state.me.username = m.name || null; state.name_msg = [true, `Saved. You're @${m.name} #4821 on the board.`]; push(); }
     else if (m.cmd === "clear_activity") { state.events = []; push(); }
-    else if (m.cmd === "join") { state.state = "starting"; push(); }
+    else if (m.cmd === "join") { state.state = "getting ready"; push(); setTimeout(() => { state.state = "ready"; state.configured = true; state.ready_note = "Ollama and the archive model are ready. Press Start when you want this computer to squeeze."; push(); }, 800); }
     else if (m.cmd === "open") console.log("open", m.url);
     else if (m.cmd === "kind") {
       const k = state.member.find((x) => x.name === m.kind);
