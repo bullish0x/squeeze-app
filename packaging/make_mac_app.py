@@ -11,8 +11,11 @@ Usage, in three steps:
 On a Mac, packaging/build_mac.sh does all of it natively (cargo, lipo, codesign, ditto).
 Members install with: curl -fsSL https://gpu.tanggang.life/install.sh | sh
 """
-import os, sys, zipfile, io, time, shutil, subprocess, tempfile
+import os, re, sys, zipfile, io, time, shutil, subprocess, tempfile
 from pathlib import Path
+
+# The version lives only in Cargo.toml; the bundle copies it.
+VERSION = re.search(r'^version = "([^"]+)"', (Path(__file__).parent.parent / "Cargo.toml").read_text(), re.M).group(1)
 
 root = "The Squeeze.app/Contents/"
 plist = """<?xml version="1.0" encoding="UTF-8"?>
@@ -21,8 +24,8 @@ plist = """<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleName</key><string>The Squeeze</string>
   <key>CFBundleDisplayName</key><string>The Squeeze</string>
   <key>CFBundleIdentifier</key><string>life.tanggang.squeeze</string>
-  <key>CFBundleVersion</key><string>0.2.0</string>
-  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>{version}</string>
+  <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>TheSqueeze</string>
   <key>CFBundleIconFile</key><string>icon</string>
@@ -76,7 +79,7 @@ Close the window (or press Cmd+Q) to stop squeezing. Help: https://gpu.tanggang.
 """
 def bundle(binary: Path, dest: Path):
     c = dest / root
-    for sub, name, data, mode in [("", "Info.plist", plist.encode(), 0o644), ("MacOS", "TheSqueeze", binary.read_bytes(), 0o755),
+    for sub, name, data, mode in [("", "Info.plist", plist.replace("{version}", VERSION).encode(), 0o644), ("MacOS", "TheSqueeze", binary.read_bytes(), 0o755),
                                   ("Resources", "icon.icns", make_icns(), 0o644)]:
         (c / sub).mkdir(parents=True, exist_ok=True)
         (c / sub / name).write_bytes(data)
