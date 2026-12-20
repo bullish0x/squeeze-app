@@ -17,8 +17,11 @@ use tungstenite::{Message, WebSocket};
 pub struct State {
     /// The latest ticket from a check-in; None when the hub offered no lane.
     pub ticket: Option<String>,
-    /// True while the app is squeezing (not paused) and the member allows Ask answers.
+    /// True while the app is squeezing (not paused) and the member allows Ask answers or work notifications.
     pub on: bool,
+    pub answers: bool,
+    pub work: bool,
+    pub work_hint: Option<Instant>,
     /// True while the normal job loop runs a job.
     pub busy: bool,
 }
@@ -114,11 +117,15 @@ fn run(hub: &str, lane: &Lane) {
         };
         set_timeouts(&mut socket);
         let connected = Instant::now();
-        let mut busy = lane.lock().unwrap().busy;
-        if !send(&mut socket, json!({"type": "hello", "models": installed(), "busy": busy, "app": env!("CARGO_PKG_VERSION")})) { continue; }
+        let (mut busy, answers, work) = {
+            let s = lane.lock().unwrap();
+            (s.busy, s.answers, s.work)
+        };
+        let models = if answers { installed() } else { Vec::new() };
+        if !send(&mut socket, json!({"type": "hello", "models": models, "busy": busy, "answers": answers, "work": work, "app": env!("CARGO_PKG_VERSION")})) { continue; }
         let mut pinged = Instant::now();
         loop {
-            let (newest, on, now_busy) = { let s = lane.lock().unwrap(); (s.ticket.clone(), s.on, s.busy) };
+            let (newest, on, now_busy) = { let s = lane.lock().unwrap(); (s.ticket.clone(), s.on && s.answers == answers && s.work == work, s.busy) };
             // Paused, stopped squeezing, or the hub stopped offering the lane: close the socket.
             let Some(newest) = newest.filter(|_| on) else { let _ = socket.close(None); let _ = socket.flush(); break };
             if now_busy != busy {
@@ -138,11 +145,20 @@ fn run(hub: &str, lane: &Lane) {
                 Ok(Message::Text(text)) => {
                     if text.as_str() == "pong" { continue; }
                     let Ok(msg) = serde_json::from_str::<Value>(text.as_str()) else { continue };
-                    if msg["type"].as_str() != Some("job") { continue; }
+                    if msg["type"] == "work" {
+                        let mut s = lane.lock().unwrap();
+                        if s.on && s.work { s.work_hint = Some(Instant::now()); }
+                        continue;
+                    }
+                    if msg["type"] != "job" { continue; }
                     let job = msg["job"].clone();
-                    let reply = match answer(&msg) {
-                        Ok(text) => json!({"type": "answer", "job": job, "text": text}),
-                        Err(_) => json!({"type": "decline", "job": job}),
+                    let can_answer = {
+                        let s = lane.lock().unwrap();
+                        s.on && s.answers && !s.busy
+                    };
+                    let reply = match can_answer.then(|| answer(&msg)) {
+                        Some(Ok(text)) => json!({"type": "answer", "job": job, "text": text}),
+                        _ => json!({"type": "decline", "job": job}),
                     };
                     let answered = reply["type"] == "answer";
                     if !send(&mut socket, reply) { break; }

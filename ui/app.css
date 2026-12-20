@@ -527,3 +527,8 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2.5px solid v
 .tip:hover, .tip:focus-visible, .tip.open { color: var(--ink); }
 .tip-text { display: none; position: absolute; z-index: 20; left: 0; top: calc(100% + 6px); width: 270px; padding: 10px 12px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow); color: var(--ink); font-size: 14px; line-height: 1.45; font-weight: 400; text-align: left; letter-spacing: 0; text-transform: none; white-space: normal; }
 .tip:hover .tip-text, .tip:focus-visible .tip-text, .tip.open .tip-text { display: block; }
+
+.release-notes { white-space: pre-wrap; max-height: 12rem; overflow: auto; }
+.activity-filter { display: flex; align-items: center; gap: .6rem; margin: .4rem 0; }
+#impact { margin-top: 1rem; }
+#impact p { margin: .35rem 0; }

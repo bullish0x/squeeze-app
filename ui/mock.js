@@ -33,6 +33,10 @@
     version: "0.4.1", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
     test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: q.get("theme") || "" },
   };
+  if (q.has("impact")) state.me.impact = { jobs: 24, seconds: 3960, leads: 3, findings: 1, week_jobs: 10, week_seconds: 1260, week_leads: 2, week_findings: 1, by_type: [{ type: "links", jobs: 24 }] };
+  if (q.has("metal")) Object.assign(state, { gpu: "Apple M4 · 24 GiB", vram_mb: 24576, backend: "metal", tier: 3 });
+  state.hub_health = "Connected";
+  if (q.has("update")) state.update = { version: "0.4.2", url: "https://github.com/bullish0x/squeeze-app/releases/latest", notes: "More reliable result delivery", how: "Open the release page for the Windows installer." };
   if (state.state === "join") { state.configured = false; state.config = null; state.me = null; state.events = []; }
   if (state.state === "in line") state.line = [3, 24];
   if (state.state === "stopped") state.failed = "Ollama didn't answer on this computer. Start it again, or see Help.";
@@ -44,6 +48,7 @@
     else if (m.cmd === "stop") { state.state = "ready"; state.events.unshift(ev(0, "Stopped")); push(); }
     else if (m.cmd === "config") { state.config = m.config; push(); }
     else if (m.cmd === "name") { state.me.username = m.name || null; state.name_msg = [true, `Saved. You're @${m.name} #4821 on the board.`]; push(); }
+    else if (m.cmd === "check_update") { state.update_status = state.update ? "Update available" : "You are up to date"; push(); }
     else if (m.cmd === "clear_activity") { state.events = []; push(); }
     else if (m.cmd === "join") { state.state = "getting ready"; push(); setTimeout(() => { state.state = "ready"; state.configured = true; state.ready_note = "Ollama and the archive model are ready. Press Start when you want this computer to squeeze."; push(); }, 800); }
     else if (m.cmd === "open") console.log("open", m.url);

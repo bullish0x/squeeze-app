@@ -115,10 +115,11 @@ def main():
             if len(parts) == 4 and parts[:2] == ["v1", "jobs"] and parts[3] == "heartbeat":
                 return self.reply(200, {})
             if len(parts) == 4 and parts[:2] == ["v1", "jobs"] and parts[3] == "result":
-                state["done"] += 1
-                state["seconds"] += float(body.get("seconds") or 0)
+                if "error" not in body:
+                    state["done"] += 1
+                    state["seconds"] += float(body.get("seconds") or 0)
                 print(f"<- {parts[2]} {json.dumps(body)[:300]}", flush=True)
-                return self.reply(200, {"me": me()})
+                return self.reply(200, {"ok": True, "completed": "error" not in body, "me": me()})
             if self.path == "/v1/me/name":
                 return self.reply(200, {"ok": True})
             return self.reply(404, {"error": "not in the mock hub"})

@@ -171,10 +171,18 @@
         <div class="gpu" id="gpu" hidden><svg><use href="#i-chip"/></svg><span id="gpu-name"></span></div>
       </div>
       <div class="card tiers" id="tiers"><p class="muted">Checking which tier this computer is…</p></div>
+      <section id="impact" hidden></section>
       <div class="rail-head activity-head">
         <h2>Activity <button class="tip" type="button" aria-label="About activity"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="tip-text" role="tooltip">What this computer did, newest first. Filled dots are oranges. It never leaves this computer.</span></button></h2>
         <div class="pill" id="today"></div>
       </div>
+      <label class="activity-filter muted">Show
+        <select class="field" id="activity-filter" aria-label="Filter activity">
+          <option value="all">All activity</option>
+          <option value="completed">Completed jobs</option>
+          <option value="other">Other events</option>
+        </select>
+      </label>
       <div class="card activity" id="activity" tabindex="0" aria-label="Activity, newest first"></div>
       <footer class="foot"><span>Powered by Cloudflare</span><a href="https://gpu.tanggang.life/#help" data-open>Help</a></footer>
     </section>

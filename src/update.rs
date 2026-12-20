@@ -11,6 +11,8 @@ pub(crate) const RELEASES_URL: &str = "https://github.com/bullish0x/squeeze-app/
 pub(crate) struct Release {
     pub(crate) version: String,
     pub(crate) url: String,
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub(crate) notes: String,
 }
 
 /// True when `latest` is a higher version than `current`, compared number by number.
@@ -41,12 +43,12 @@ pub(crate) fn latest(hub: &str) -> Option<Release> {
         .and_then(|r| r.into_json::<Value>().ok());
     if let Some(body) = github {
         if let Some(tag) = body["tag_name"].as_str() {
-            return Some(Release { version: clean(tag), url: release_page(&body) });
+            return Some(Release { version: clean(tag), url: release_page(&body), notes: body["body"].as_str().unwrap_or("").chars().take(6000).collect() });
         }
     }
     let hub = hub.trim_end_matches('/');
     let body = super::agent(15).get(&format!("{hub}/v1/app")).call().ok()?.into_json::<Value>().ok()?;
-    Some(Release { version: clean(body["version"].as_str()?), url: RELEASES_URL.to_string() })
+    Some(Release { version: clean(body["version"].as_str()?), url: RELEASES_URL.to_string(), notes: String::new() })
 }
 
 /// The newest release, when it is newer than this app.

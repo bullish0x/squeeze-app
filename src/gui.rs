@@ -69,6 +69,9 @@ struct Shared {
     /// A newer published build than this one, when the check succeeded.
     update: Option<Value>,
     update_checked: Option<Instant>,
+    update_status: String,
+    hub_health: String,
+    gpu_usage: Option<(u64, u64, u64)>,
     /// Archive models for this tier: match, differ, or still unknown.
     models: Value,
     ready_note: Option<String>,
@@ -365,15 +368,16 @@ pub fn run() {
 
     let mut app = App {
         shared, engine: None, job: kill_on_close_job(), joining: false, installed_note, config,
-        proxy: proxy.clone(), page_ready: false, last_sent: String::new(), idle_check: Instant::now(),
+        proxy: proxy.clone(), page_ready: false, last_sent: String::new(),
     };
     app.watch_hub();
     {
         let (shared, proxy) = (app.shared.clone(), proxy.clone());
         thread::spawn(move || {
             let hw = super::detect_hardware();
+            let raw_mb = super::shareable_memory(hw.vram_mb, hw.ram_mb, &hw.backend, 0);
             let name = if hw.vram_mb > 0 { format!("{} · {} GB", hw.gpu, (hw.vram_mb + 512) / 1024) } else { "No graphics card found".into() };
-            { let mut s = shared.lock().unwrap(); s.gpu = name; s.vram_mb = hw.vram_mb; s.backend = hw.backend.clone(); }
+            { let mut s = shared.lock().unwrap(); s.gpu = name; s.vram_mb = raw_mb; s.backend = hw.backend.clone(); }
             let _ = proxy.send_event(Wake::Changed);
         });
     }
@@ -414,7 +418,6 @@ struct App {
     proxy: EventLoopProxy<Wake>,
     page_ready: bool,
     last_sent: String,
-    idle_check: Instant,
 }
 
 impl App {
@@ -423,7 +426,7 @@ impl App {
         if let Some(old) = self.engine.take() { end_engine(old); }
         let generation = {
             let mut s = self.shared.lock().unwrap();
-            s.failed = None; s.exited = false; s.title = "The Squeeze · starting".into(); s.progress = None;
+            s.failed = None; s.exited = false; s.session_done = 0; s.title = "The Squeeze · starting".into(); s.progress = None;
             s.generation += 1;
             s.generation
         };
@@ -474,7 +477,7 @@ impl App {
         {
             let mut s = self.shared.lock().unwrap();
             s.generation += 1;
-            s.failed = None; s.exited = false; s.progress = None; s.title = "The Squeeze · ready".into();
+            s.failed = None; s.exited = false; s.session_done = 0; s.progress = None; s.title = "The Squeeze · ready".into();
         }
         push_event(&self.shared, "Stopped".into());
         if let Some(config) = super::load_config() {
@@ -495,15 +498,24 @@ impl App {
                 let base = config.hub.trim_end_matches('/').to_string();
                 {
                     let hw = super::detect_hardware();
+                    let raw_mb = super::shareable_memory(hw.vram_mb, hw.ram_mb, &hw.backend, 0);
                     let name = if hw.vram_mb > 0 { format!("{} · {} GB", hw.gpu, (hw.vram_mb + 512) / 1024) } else { "No graphics card found".into() };
+                    let usage = if hw.backend == "cuda" { cuda_usage() } else { None };
                     let mut s = shared.lock().unwrap();
-                    s.gpu = name; s.vram_mb = hw.vram_mb; s.backend = hw.backend;
+                    s.gpu = name; s.vram_mb = raw_mb; s.backend = hw.backend; s.gpu_usage = usage;
                 }
-                if let Ok(me) = super::agent(15).get(&format!("{base}/v1/me")).set("authorization", &format!("Bearer {}", config.token)).call()
-                    .map_err(|_| ()).and_then(|r| r.into_json::<Value>().map_err(|_| ())) {
+                let account = super::agent(15).get(&format!("{base}/v1/me"))
+                    .set("authorization", &format!("Bearer {}", config.token)).call();
+                {
                     let mut s = shared.lock().unwrap();
-                    s.tier = me["tier"].as_u64();
-                    s.me = me;
+                    s.hub_health = match account {
+                        Ok(response) => match response.into_json::<Value>() {
+                            Ok(me) => { s.tier = me["tier"].as_u64(); s.me = me; "Connected" }
+                            Err(_) => "Unexpected service response",
+                        },
+                        Err(ureq::Error::Status(401 | 403, _)) => "Membership needs attention",
+                        Err(_) => "Service unavailable at last check",
+                    }.into();
                 }
                 // Member work's pinned models: every ten minutes is plenty.
                 if last_catalog.map(|t: Instant| t.elapsed() > Duration::from_secs(600)).unwrap_or(true) {
@@ -522,7 +534,7 @@ impl App {
                     };
                     shared.lock().unwrap().models = status;
                 }
-                maybe_check_release(&shared);
+                check_release(&shared, false);
                 let _ = proxy.send_event(Wake::Changed);
                 thread::sleep(Duration::from_secs(60));
             } else {
@@ -531,8 +543,8 @@ impl App {
         });
     }
 
-    /// Write a settings change right away. Changes to the memory cap need a fresh check-in, so a running engine restarts.
-    fn save(&mut self, restart: bool) {
+    /// Write settings for the running engine to pick up at its next check-in.
+    fn save(&mut self) {
         let Some(config) = &self.config else { return };
         let _ = super::save_config(config);
         let days = config.keep_activity_days.max(1);
@@ -543,7 +555,6 @@ impl App {
             s.events.retain(|e| e.at >= cutoff);
             save_activity(&s.events, days);
         }
-        if restart && self.engine.is_some() { self.start_engine(&["start"]); }
     }
 
     /// Settings the page may change. Anything else in the message (the key, the hub) is ignored.
@@ -558,6 +569,7 @@ impl App {
         b("pause_for_games", &mut c.pause_for_games);
         b("start_ollama", &mut c.start_ollama);
         b("answer_ask", &mut c.answer_ask);
+        b("work_notifications", &mut c.work_notifications);
         b("paused", &mut c.paused);
         b("squeeze_archive", &mut c.squeeze_archive);
         if let Some(x) = patch["idle_minutes"].as_u64() { c.idle_minutes = x.clamp(1, 600) as u32; }
@@ -578,7 +590,7 @@ impl App {
             let s = self.shared.lock().unwrap();
             if s.installs.get(kind).map(|i| i.running).unwrap_or(false) { return; }
             let cap = self.config.as_ref().map(|c| c.vram_cap_mb).unwrap_or(0);
-            (s.catalog.clone(), s.backend.clone(), if cap > 0 { s.vram_mb.min(cap) } else { s.vram_mb })
+            (s.catalog.clone(), s.backend.clone(), super::usable_memory(if cap > 0 { s.vram_mb.min(cap) } else { s.vram_mb }, &s.backend))
         };
         let view = super::runner::kind_view(&catalog, kind, "", true, &backend, vram);
         if view["ready"].as_bool().unwrap_or(false) || !view["possible"].as_bool().unwrap_or(false) { return; }
@@ -646,6 +658,13 @@ impl App {
     fn command(&mut self, raw: &str, window: &Window) {
         let Ok(msg) = serde_json::from_str::<Value>(raw) else { return };
         match msg["cmd"].as_str().unwrap_or("") {
+            "check_update" => {
+                let (shared, proxy) = (self.shared.clone(), self.proxy.clone());
+                thread::spawn(move || {
+                    check_release(&shared, true);
+                    let _ = proxy.send_event(Wake::Changed);
+                });
+            }
             "ready" => { self.page_ready = true; self.last_sent.clear(); }
             "start" => {
                 if let Some(c) = &mut self.config { if c.paused { c.paused = false; let _ = super::save_config(c); } }
@@ -661,7 +680,7 @@ impl App {
                 }
             }
             "config" => {
-                if self.apply_settings(&msg["config"]) { self.save(msg["restart"].as_bool().unwrap_or(false)); }
+                if self.apply_settings(&msg["config"]) { self.save(); }
             }
             "name" => {
                 let name: String = msg["name"].as_str().unwrap_or("").trim().chars().take(20).collect();
@@ -683,14 +702,14 @@ impl App {
                 if let Some(c) = &mut self.config {
                     if kind == "image" { c.squeeze_images = on } else { c.squeeze_upscale = on }
                 }
-                self.save(false);
+                self.save();
                 if on { self.install(kind); } else if let Some(i) = self.shared.lock().unwrap().installs.get(kind) { i.cancel.store(true, std::sync::atomic::Ordering::Relaxed); }
             }
             "remove_kind" => {
                 let kind = msg["kind"].as_str().unwrap_or("").to_string();
                 if !["image", "upscale"].contains(&kind.as_str()) { return; }
                 if let Some(c) = &mut self.config { if kind == "image" { c.squeeze_images = false } else { c.squeeze_upscale = false } }
-                self.save(false);
+                self.save();
                 let (catalog, backend) = { let s = self.shared.lock().unwrap(); (s.catalog.clone(), s.backend.clone()) };
                 super::runner::remove(&kind, &catalog, &backend);
                 self.shared.lock().unwrap().installs.remove(&kind);
@@ -757,19 +776,6 @@ impl App {
         let state = self.state_name(&s, configured);
         if std::mem::take(&mut s.seat_ping) { window.request_user_attention(Some(UserAttentionType::Informational)); }
 
-        // Start when idle: see whether the mouse and keyboard have been still long enough.
-        if state == "ready" && self.idle_check.elapsed() >= Duration::from_millis(900) {
-            self.idle_check = Instant::now();
-            if let Some(c) = &self.config {
-                if c.start_when_idle && super::idle_seconds() >= c.idle_minutes.max(1) as u64 * 60 {
-                    drop(s);
-                    push_event(&self.shared, "Started because this computer was idle".into());
-                    self.start_engine(&["start"]);
-                    let _ = self.proxy.send_event(Wake::Changed);
-                    return;
-                }
-            }
-        }
         if !self.page_ready { return; }
 
         // The key never goes to the page.
@@ -779,7 +785,7 @@ impl App {
         let test_theme = std::env::var("SQUEEZE_TEST_THEME").unwrap_or_default();
         // "What I squeeze": each member kind, what it needs, and its download.
         let cap = self.config.as_ref().map(|c| c.vram_cap_mb).unwrap_or(0);
-        let vram = if cap > 0 { s.vram_mb.min(cap) } else { s.vram_mb };
+        let vram = super::usable_memory(if cap > 0 { s.vram_mb.min(cap) } else { s.vram_mb }, &s.backend);
         let open = |k: &str| s.catalog["kinds"].as_array().map(|a| a.iter().any(|x| x["name"] == k && x["enabled"] == true)).unwrap_or(true);
         let member: Vec<Value> = [("image", "Images"), ("upscale", "Upscaling"), ("3d", "3D models")].iter().map(|(k, label)| {
             let mut v = super::runner::kind_view(&s.catalog, k, label, open(k), &s.backend, vram);
@@ -807,6 +813,9 @@ impl App {
             "member": member,
             "version": env!("CARGO_PKG_VERSION"),
             "update": s.update.clone(),
+            "update_status": s.update_status,
+            "hub_health": s.hub_health,
+            "gpu_usage": s.gpu_usage,
             "os": std::env::consts::OS,
             "installed_note": self.installed_note,
             "guide_seen": guide_seen(),
@@ -832,21 +841,39 @@ fn end_engine(mut child: Child) {
     let _ = child.wait();
 }
 
-fn maybe_check_release(shared: &Arc<Mutex<Shared>>) {
+// System-wide activity of the highest-memory NVIDIA card, matching hardware detection.
+fn cuda_usage() -> Option<(u64, u64, u64)> {
+    super::run("nvidia-smi", &["--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"])?
+        .lines().filter_map(|row| {
+            let mut fields = row.split(',').map(|f| f.trim().parse::<u64>().ok());
+            Some((fields.next()??, fields.next()??, fields.next()??))
+        }).max_by_key(|&(_, _, total)| total)
+}
+
+fn check_release(shared: &Arc<Mutex<Shared>>, manual: bool) {
     let mut s = shared.lock().unwrap();
-    if s.update_checked.map(|t| t.elapsed() < Duration::from_secs(86_400)).unwrap_or(false) { return; }
+    if s.update_status == "Checking for updates…"
+        || (!manual && s.update_checked.is_some_and(|t| t.elapsed() < Duration::from_secs(86_400))) { return; }
     s.update_checked = Some(Instant::now());
+    s.update_status = "Checking for updates…".into();
     drop(s);
     let hub = super::load_config().map(|c| c.hub).unwrap_or_else(|| super::DEFAULT_HUB.into());
-    // Only a version number and the release page link come back. Nothing is downloaded or run.
-    let update = super::update::newer(&hub).map(|r| json!({ "version": r.version, "url": r.url, "how": super::update::how() }));
-    shared.lock().unwrap().update = update;
+    let release = super::update::latest(&hub);
+    let mut s = shared.lock().unwrap();
+    s.update_status = match release {
+        Some(r) if super::update::version_newer(&r.version, env!("CARGO_PKG_VERSION")) => {
+            s.update = Some(json!({ "version": r.version, "url": r.url, "notes": r.notes, "how": super::update::how() }));
+            "Update available"
+        }
+        Some(_) => { s.update = None; "You're up to date" }
+        None => "Could not check for updates",
+    }.into();
 }
 
 fn model_status(needs: &Value, tier: u64) -> Value {
-    let Ok(local) = super::local_models() else { return json!({"state": "unknown"}); };
     let usable = super::usable_for_tier(needs, tier);
     if usable.is_empty() { return json!({"state": "match", "detail": "Link checks need no model."}); }
+    let Ok(local) = super::local_models() else { return json!({"state": "unknown", "detail": "Ollama is unavailable. Open Ollama to prepare the archive models."}); };
     let missing = super::missing_for_tier(&local, &usable);
     if missing.is_empty() { json!({"state": "match", "detail": "Models match the archive."}) }
     else { json!({"state": "differ", "detail": missing.join(". ")}) }
@@ -917,6 +944,7 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
     else if text.starts_with("Paused while") { text.trim_end_matches('.').to_string() }
     else if let Some(r) = text.strip_prefix("Waiting: ") { format!("Waiting: {}", r.split(". Run").next().unwrap_or(r)) }
     else if text.starts_with("Outside your squeeze hours") || text.starts_with("Waiting until") || text.starts_with("Reached your hourly")
+        || text.starts_with("Job did not complete") || text.starts_with("Connection interrupted")
         || text.starts_with("Could not hand in") || text.starts_with("Downloading Ollama") || text.starts_with("Installing Ollama")
         || text.starts_with("Ollama is installed") || text.starts_with("This key is no longer active")
         || text.starts_with("Ready. Press Start") { text.to_string() }
