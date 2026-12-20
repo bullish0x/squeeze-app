@@ -239,7 +239,7 @@ function renderMain() {
     }).join(" · ");
     const week = counts("week_"), total = counts("");
     const types = Array.isArray(impact.by_type) ? impact.by_type.map(({type, jobs}) => `${jobs} ${String(type ?? "").replaceAll("_", " ")}`).join(" · ") : "";
-    impactBox.innerHTML = `<h2>Contribution</h2>${week ? `<p>This week · ${esc(week)}</p>` : ""}${total ? `<p>All time · ${esc(total)}</p>` : ""}${types ? `<p>${esc(types)}</p>` : ""}`;
+    impactBox.innerHTML = `<h2>Contribution</h2>${week ? `<p>Last 7 days · ${esc(week)}</p>` : ""}${total ? `<p>Since tracking began · ${esc(total)}</p>` : ""}${types ? `<p>${esc(types)}</p>` : ""}<p class="muted">Only newly tracked jobs count here. Findings count when your leads support a verified result.</p>`;
   }
 }
 

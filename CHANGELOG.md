@@ -3,6 +3,14 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## Unreleased
+
+- Choose Light, Balanced, Full or Custom. Apple silicon now uses the same memory allowance for the tier preview and work selection.
+- Pausing takes effect before model preparation. The hourly limit survives a restart, and failed work no longer appears as a success.
+- The app retries temporary delivery errors using the same job lease. Compatible installations can opt in to work notifications while standing by.
+- Filter activity and check connection status, recent job timings and supported NVIDIA memory readings. Timings use actual successful jobs and stay in memory.
+- See contribution totals for newly tracked work and check release notes from Settings.
+
 ## 0.4.1 (2026-12-20)
 
 - Update notice everywhere: the window and the terminal both check GitHub Releases, the official source, about once
