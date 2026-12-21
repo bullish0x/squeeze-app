@@ -568,3 +568,12 @@ body[data-page="overview"] .fine { color: var(--ink-soft); text-align: left; fon
   body[data-page]:not([data-page=""]) .bar { gap: 20px; padding-inline: 2.5%; }
 }
 @media(prefers-reduced-motion: reduce) { .scan { display: none; } }
+
+#recovery {width:min(410px,85vw);padding:24px;background:var(--surface);border:1px solid var(--line);color:var(--ink);border-radius:var(--r)}
+#recovery::backdrop {background:#0009}
+#recovery h2 {font:800 24px var(--display);letter-spacing:-.035em;margin:0}
+#recovery p {line-height:1.4;color:var(--ink-soft);margin:14px 0}
+#recovery .field {width:100%}
+#recovery-output {font:15px/1.5 monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all;color:var(--orange)}
+#recovery .line {display:flex;justify-content:flex-end;gap:8px}
+#restore-open {margin-top:8px}

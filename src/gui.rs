@@ -86,7 +86,7 @@ struct Shared {
 struct Install { done: u64, total: u64, running: bool, error: Option<String>, cancel: Arc<AtomicBool> }
 
 /// What the background threads tell the window: something changed, or a message from the page.
-enum Wake { Changed, Page(String) }
+enum Wake { Changed, Page(String), Recovery(bool, Result<String, &'static str>) }
 
 // ------------------------------------------------------------------ the page, built into the exe
 
@@ -371,7 +371,7 @@ pub fn run() {
     let _menu = mac_menu();
 
     let mut app = App {
-        shared, engine: None, job: kill_on_close_job(), joining: false, installed_note, config,
+        shared, engine: None, job: kill_on_close_job(), joining: false, recovering: false, installed_note, config,
         proxy: proxy.clone(), page_ready: false, last_sent: String::new(),
     };
     app.watch_hub();
@@ -398,6 +398,20 @@ pub fn run() {
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            WinEvent::UserEvent(Wake::Recovery(restore, outcome)) => {
+                app.recovering = false;
+                if restore && outcome.is_ok() {
+                    app.config = super::load_config();
+                    let mut shared = app.shared.lock().unwrap();
+                    shared.failed = None;
+                    shared.account_revision += 1;
+                }
+                app.tick(&window, &webview);
+                let ok = outcome.is_ok();
+                let message = outcome.unwrap_or_else(String::from);
+                let response = json!({"restore":restore,"ok":ok,"message":message});
+                let _ = webview.evaluate_script(&format!("window.recoveryResult({response})"));
+            }
             WinEvent::UserEvent(Wake::Changed) => app.tick(&window, &webview),
             WinEvent::UserEvent(Wake::Page(msg)) => { app.command(&msg, &window); app.tick(&window, &webview); }
             WinEvent::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
@@ -416,6 +430,7 @@ struct App {
     #[cfg_attr(not(windows), allow(dead_code))]
     job: isize,
     joining: bool,
+    recovering: bool,
     installed_note: Option<String>,
     /// The saved settings, changed from the Settings page and written on every change.
     config: Option<super::Config>,
@@ -691,8 +706,22 @@ impl App {
             }
             "again" => if self.config.is_some() { self.start_engine(&["start"]); },
             "stop" => self.stop_engine(),
+            "restore" | "issue_recovery" => {
+                let restore = msg["cmd"] == "restore";
+                if self.recovering || self.joining || restore == self.config.is_some() { return; }
+                self.recovering = true;
+                let proxy = self.proxy.clone();
+                let matching = msg["archive_matching"] == true;
+                let code = msg["code"].as_str().unwrap_or_default().to_owned();
+                thread::spawn(move || {
+                    let result = if restore { super::recovery::restore(&code, matching) } else { super::recovery::issue() };
+                    let _ = proxy.send_event(Wake::Recovery(restore, result));
+                });
+            }
             "join" => {
+                if self.recovering || self.config.is_some() { return; }
                 let code: String = msg["code"].as_str().unwrap_or("").trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
+                if code.to_ascii_uppercase().starts_with("SQZR-") { return; }
                 if code.len() >= 6 && !self.joining {
                     self.joining = true;
                     let mut args = vec!["join", "--code", &code];

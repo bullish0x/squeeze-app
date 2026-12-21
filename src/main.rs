@@ -38,6 +38,8 @@ mod runner;
 mod update;
 mod rapid_ocr;
 
+mod recovery;
+
 pub(crate) const DEFAULT_HUB: &str = "https://gpu.tanggang.life";
 
 /// Set when the window runs this process as its engine: prompts are pre-approved in the window
@@ -1748,6 +1750,9 @@ fn setup(args: &[String]) -> Config {
     while invite.trim().is_empty() {
         invite = ask("Paste your join code from gpu.tanggang.life", "");
     }
+    if invite.trim().to_ascii_uppercase().starts_with("SQZR-") {
+        fail("Use Restore existing juicer for a recovery code. Do not pass it as a command argument.");
+    }
     let mut name = flag(args, "--name").unwrap_or_default();
     let mut archive_matching = args.iter().any(|arg| arg == "--archive-matching");
     if interactive && !archive_matching {
@@ -1835,6 +1840,27 @@ fn main() {
             let config = load_config().unwrap_or_else(|| setup(&args));
             println!("\nSqueezing for the archive. Leave this window open; close it to stop.\n");
             lend(config)
+        }
+        "recovery-code" => {
+            if engine() || !args.iter().any(|arg| arg == "--replace") {
+                fail("Run squeeze recovery-code --replace privately. Any previous recovery code expires.");
+            }
+            match recovery::issue() {
+                Ok(code) => println!("{code}"),
+                Err(err) => fail(err),
+            }
+        }
+        "restore" => {
+            use std::io::IsTerminal;
+            if engine() || std::io::stdin().is_terminal() || args.iter().skip(1).any(|arg|arg!="--archive-matching") {
+                fail("Supply the recovery code privately via redirected standard input or restore in the app.");
+            }
+            let mut input = String::new();
+            if std::io::stdin().read_line(&mut input).is_err() { fail("Could not read recovery code."); }
+            match recovery::restore(&input,args.iter().any(|arg|arg=="--archive-matching")) {
+                Ok(message) => println!("{message}"),
+                Err(err) => fail(err),
+            }
         }
         "setup" => {
             let config = setup(&args);
@@ -1959,7 +1985,7 @@ fn main() {
         }
         _ => {
             println!("squeeze            set up (first time), get ready, and start squeezing");
-            println!("squeeze setup | join | prepare | run | status | history [--json] | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
+            println!("squeeze setup | join | recovery-code --replace | restore | prepare | run | status | history [--json] | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
             println!("squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256 | rapid-ocr off");
             println!("squeeze add images | add upscaling | remove images | remove upscaling");
             println!("Settings file: {}", config_path().display());

@@ -50,6 +50,14 @@ This repository is the desktop &amp; CLI app only: one Rust binary, `squeeze`, w
 
 The app uses [Ollama](https://ollama.com) to run AI models and offers to install it if missing. Nothing runs until you press **Start squeezing**, and closing the window stops work immediately.
 
+## Move a juicer to a replacement computer
+
+On a Hub with recovery enabled, new and existing juicers can open Settings → Juicer recovery → Create recovery code. Save the code privately in a password manager. Anyone with the code can take over that juicer. Generating another code replaces the previous one. Save it before losing the old installation.
+
+On the unjoined replacement, select **Restore existing juicer** and enter the code. Your original tag, points, public name and Hub contribution history follow you. Device settings and installed models stay local. Restore signs out the previous installation and consumes the code. Review your new settings and make a fresh code. If the network drops, retry on that same replacement computer.
+
+For a terminal, run `squeeze recovery-code --replace` privately. The code appears once on standard output. On the replacement, pipe the code from your password manager to `squeeze restore` on standard input. Never put it on the command line, in a log or in a screenshot. Add `--archive-matching` to opt into CPU matching. Use `squeeze resume` when ready.
+
 ## Verify Downloads
 
 Every release on the [Releases](../../releases) page is built by GitHub Actions from this repository via [`release.yml`](.github/workflows/release.yml). Members install from [gpu.tanggang.life](https://gpu.tanggang.life): Windows `squeeze-windows.exe` (unsigned; first run is **More info → Run anyway**), Mac and Linux `curl -fsSL https://gpu.tanggang.life/install.sh | sh`.
