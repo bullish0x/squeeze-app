@@ -3,6 +3,13 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## 0.6.0
+
+- CPU and Both modes can opt in to matching archive fingerprints without Ollama. The app highlights matching when it waits for work.
+- Submitted jobs and weighted orange credit have separate totals. Result feedback shows credit awarded immediately, pending review, or a returned job, and refreshes review totals while waiting.
+- See verified archive counts and percentage, tracked impact, and earned achievements. New members can opt into matching during setup and get first-session guidance.
+- The archive runner accepts bounded repetition controls for model jobs.
+
 ## 0.5.0 (2026-12-20)
 
 - Choose Light, Balanced, Full or Custom. Apple silicon now uses the same memory allowance for the tier preview and work selection.

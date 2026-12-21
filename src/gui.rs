@@ -48,6 +48,9 @@ struct Shared {
     events: VecDeque<Event>,
     keep_days: u32,
     session_done: u32,
+    last_receipt: Option<String>,
+    current_kind: String,
+    account_revision: u64,
     timings: BTreeMap<&'static str, VecDeque<u64>>,
     gpu: String,
     vram_mb: u64,
@@ -427,7 +430,7 @@ impl App {
         if let Some(old) = self.engine.take() { end_engine(old); }
         let generation = {
             let mut s = self.shared.lock().unwrap();
-            s.failed = None; s.exited = false; s.session_done = 0; s.title = "The Squeeze · starting".into(); s.progress = None;
+            s.failed = None; s.exited = false; s.session_done = 0; s.last_receipt = None; s.title = "The Squeeze · starting".into(); s.progress = None;
             s.timings.clear();
             s.generation += 1;
             s.generation
@@ -479,7 +482,7 @@ impl App {
         {
             let mut s = self.shared.lock().unwrap();
             s.generation += 1;
-            s.failed = None; s.exited = false; s.session_done = 0; s.progress = None; s.title = "The Squeeze · ready".into();
+            s.failed = None; s.exited = false; s.progress = None; s.title = "The Squeeze · ready".into();
         }
         push_event(&self.shared, "Stopped".into());
         if let Some(config) = super::load_config() {
@@ -506,13 +509,26 @@ impl App {
                     let mut s = shared.lock().unwrap();
                     s.gpu = name; s.vram_mb = raw_mb; s.backend = hw.backend; s.gpu_usage = usage;
                 }
+                let account_revision = shared.lock().unwrap().account_revision;
                 let account = super::agent(15).get(&format!("{base}/v1/me"))
                     .set("authorization", &format!("Bearer {}", config.token)).call();
                 {
                     let mut s = shared.lock().unwrap();
                     s.hub_health = match account {
                         Ok(response) => match response.into_json::<Value>() {
-                            Ok(me) => { s.tier = me["tier"].as_u64(); s.me = me; "Connected" }
+                            Ok(mut me) if me.is_object() => {
+                                // A poll that began before a receipt can still refresh the detailed
+                                // summaries. Keep the newer receipt's counters until the next poll.
+                                if s.account_revision != account_revision {
+                                    for key in ["points", "jobs_done", "hours_given"] {
+                                        if let Some(value) = s.me.get(key) { me[key] = value.clone(); }
+                                    }
+                                }
+                                s.tier = me["tier"].as_u64();
+                                s.me = me;
+                                "Connected"
+                            }
+                            Ok(_) => "Unexpected service response",
                             Err(_) => "Unexpected service response",
                         },
                         Err(ureq::Error::Status(401 | 403, _)) => "Membership needs attention",
@@ -574,6 +590,7 @@ impl App {
         b("work_notifications", &mut c.work_notifications);
         b("paused", &mut c.paused);
         b("squeeze_archive", &mut c.squeeze_archive);
+        b("squeeze_archive_match", &mut c.squeeze_archive_match);
         if let Some(x) = patch["idle_minutes"].as_u64() { c.idle_minutes = x.clamp(1, 600) as u32; }
         if let Some(x) = patch["vram_cap_mb"].as_u64() { c.vram_cap_mb = x; }
         if let Some(x) = patch["keep_activity_days"].as_u64() { c.keep_activity_days = x.clamp(1, 365) as u32; }
@@ -678,7 +695,9 @@ impl App {
                 let code: String = msg["code"].as_str().unwrap_or("").trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
                 if code.len() >= 6 && !self.joining {
                     self.joining = true;
-                    self.start_engine(&["join", "--code", &code]);
+                    let mut args = vec!["join", "--code", &code];
+                    if msg["archive_matching"] == true { args.push("--archive-matching"); }
+                    self.start_engine(&args);
                 }
             }
             "config" => {
@@ -802,6 +821,8 @@ impl App {
             "progress": s.progress.as_ref().map(|(p, t)| json!([p, t])),
             "events": s.events.iter().take(200).collect::<Vec<_>>(),
             "session_done": s.session_done,
+            "last_receipt": s.last_receipt,
+            "current_kind": s.current_kind,
             "me": if s.me.is_null() { Value::Null } else { s.me.clone() },
             "ladder": s.ladder,
             "tier": s.tier,
@@ -905,6 +926,22 @@ fn median_ms(samples: &VecDeque<u64>) -> Option<f64> {
     Some(if sorted.len() % 2 == 0 { (high + sorted[middle - 1] as f64) / 2.0 } else { high })
 }
 
+fn merge_account(shared: &mut Shared, account: Value) {
+    let Value::Object(fields) = account else { return };
+    if !shared.me.is_object() { shared.me = json!({}); }
+    for (key, value) in fields {
+        if key == "tier" { shared.tier = value.as_u64().or(shared.tier); }
+        shared.me[key] = value;
+    }
+    shared.account_revision = shared.account_revision.wrapping_add(1);
+}
+
+#[derive(Deserialize)]
+struct ReceiptEvent {
+    receipt: super::JobReceipt,
+    me: Value,
+}
+
 /// Turns engine output into window state. Terminal-only lines are dropped.
 fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
     let line = raw.trim();
@@ -914,6 +951,7 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
     if let Some(timing) = line.strip_prefix("@timing ") {
         if let Some((kind, ms)) = timing.split_once(' ') {
             let kind = match kind {
+                "archive.match" => "archive.match",
                 "http.check" => "http.check",
                 "ollama.chat" => "ollama.chat",
                 "member.image" => "member.image",
@@ -935,13 +973,27 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
         s.progress = Some((pct.parse().unwrap_or(0), text.trim().into()));
         return;
     }
-    if let Some(t) = line.strip_prefix("@live ") {
-        s.progress = None;
-        if let Some(secs) = t.strip_prefix("Done in ").and_then(|v| v.split(' ').next()) {
+    if let Some(kind) = line.strip_prefix("@job-kind ") {
+        s.current_kind = kind.to_owned();
+        return;
+    }
+    if let Some(account) = line.strip_prefix("@account ") {
+        if let Ok(account) = serde_json::from_str(account) { merge_account(&mut s, account); }
+        return;
+    }
+    if let Some(receipt) = line.strip_prefix("@receipt ") {
+        if let Ok(ReceiptEvent { receipt, me }) = serde_json::from_str(receipt) {
+            merge_account(&mut s, me);
+            s.progress = None;
             s.session_done += 1;
-            let unit = if secs == "1" { "second" } else { "seconds" };
-            event(&mut s, format!("Squeezed an orange in {secs} {unit}"));
+            let label = receipt.status();
+            s.last_receipt = Some(label.clone());
+            event(&mut s, format!("{label} · {} s", receipt.seconds));
         }
+        return;
+    }
+    if line.starts_with("@live ") {
+        s.progress = None;
         return;
     }
     let text = line.strip_prefix('[').and_then(|v| v.split_once("] ")).map(|(_, t)| t).unwrap_or(line);
@@ -958,9 +1010,12 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
         event(&mut s, "Your seat opened up. Squeezing now".into());
         return;
     }
+    if text.starts_with("Job returned") || text.starts_with("Job did not complete") || text.starts_with("Could not hand in") {
+        s.last_receipt = Some(text.to_owned());
+    }
     if text.starts_with("Squeezing") || text.starts_with("Standing by") { s.line = None; }
     let say = if let Some(reason) = text.strip_prefix("Standing by: ") {
-        if reason.contains("no matching work") { "No oranges waiting for this computer. It checks again on its own.".to_string() }
+        if reason.contains("no matching work") { "No jobs waiting for this computer. It checks again on its own.".to_string() }
         else { format!("Standing by: {}", reason.trim_end_matches('.')) }
     } else if text.starts_with("Squeezing oranges for the archive with ") {
         format!("Squeezing with {}", text.trim_start_matches("Squeezing oranges for the archive with ").trim_end_matches('.'))
@@ -974,7 +1029,7 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
     else if text.starts_with("Paused while") { text.trim_end_matches('.').to_string() }
     else if let Some(r) = text.strip_prefix("Waiting: ") { format!("Waiting: {}", r.split(". Run").next().unwrap_or(r)) }
     else if text.starts_with("Outside your squeeze hours") || text.starts_with("Waiting until") || text.starts_with("Reached your hourly")
-        || text.starts_with("Job did not complete") || text.starts_with("Connection interrupted")
+        || text.starts_with("Job did not complete") || text.starts_with("Job returned") || text.starts_with("Connection interrupted")
         || text.starts_with("Could not hand in") || text.starts_with("Downloading Ollama") || text.starts_with("Installing Ollama")
         || text.starts_with("Ollama is installed") || text.starts_with("This key is no longer active")
         || text.starts_with("Ready. Press Start") { text.to_string() }
@@ -989,6 +1044,19 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
 #[cfg(test)]
 mod timing_tests {
     use super::*;
+
+    #[test]
+    fn receipt_updates_points_and_job_count_immediately_while_preserving_impact() {
+        let shared = Arc::new(Mutex::new(Shared { keep_days: 0, ..Shared::default() }));
+        take_line(&shared, r#"@account {"impact":{"leads":4},"points":5}"#);
+        // Use the typed pipe handler's account update independently of disk or a network poll.
+        let mut s = shared.lock().unwrap();
+        merge_account(&mut s, json!({"points":8,"jobs_done":4}));
+        assert_eq!(s.me["points"], 8);
+        assert_eq!(s.me["jobs_done"], 4);
+        assert_eq!(s.me["impact"]["leads"], 4);
+        assert_eq!(s.account_revision, 2);
+    }
 
     #[test]
     fn timings_keep_recent_samples_separately_and_take_the_median() {
