@@ -36,6 +36,7 @@ mod gui;
 mod lane;
 mod runner;
 mod update;
+mod rapid_ocr;
 
 pub(crate) const DEFAULT_HUB: &str = "https://gpu.tanggang.life";
 
@@ -89,6 +90,8 @@ struct Config {
     squeeze_archive: bool,
     #[serde(default)]
     squeeze_archive_match: bool,
+    #[serde(default)]
+    rapid_ocr: Option<rapid_ocr::Helper>,
     #[serde(default)]
     squeeze_images: bool,
     #[serde(default)]
@@ -818,6 +821,89 @@ fn archive_percentage(done: u64, total: u64) -> String {
     format!("{}.{:03}%", units / 1000, units % 1000)
 }
 
+const ARCHIVE_LANES: &[(&str, &str)] = &[
+    ("discovery", "Discovery windows"),
+    ("ocr", "Image text"),
+    ("matching", "Archive matching"),
+    ("links", "Link checks"),
+    ("rapid", "CPU image text"),
+];
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct Contribution {
+    at: u64,
+    #[serde(rename = "type")]
+    kind: String,
+    quality: String,
+    points: u64,
+    leads: u64,
+    findings: u64,
+}
+
+fn contribution_history(me: &Value) -> Option<Vec<Contribution>> {
+    Some(me["history"].as_array()?.iter().take(20)
+        .filter_map(|entry| Contribution::deserialize(entry).ok()).collect())
+}
+
+fn contribution_label(kind: &str) -> &str {
+    match kind {
+        "archive.match" => "Archive matching",
+        "ocr.glm" => "Image text",
+        "ocr.rapid" => "CPU image text",
+        "http.check" => "Link check",
+        "discovery.text" | "ollama.chat" => "Archive reading",
+        "discovery.visual" => "Visual reading",
+        "grok.read" => "Archive lead review",
+        "review.long" | "review.deep" => "Archive review",
+        "member" => "Member job",
+        "member.image" => "Image job",
+        "member.upscale" => "Upscale job",
+        _ => "Other job",
+    }
+}
+
+fn contribution_quality(quality: &str) -> &str {
+    match quality {
+        "accepted" => "Accepted",
+        "pending" => "Pending review",
+        "returned" => "Returned",
+        "failed" => "Failed",
+        "direct" => "Credited",
+        "legacy" => "Historical",
+        _ => "Unspecified",
+    }
+}
+
+fn show_history(me: &Value, json_output: bool) {
+    let Some(history) = contribution_history(me) else {
+        if json_output { println!("null"); }
+        else { println!("The hub has no contribution history available."); }
+        return;
+    };
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&history).expect("history serializes"));
+        return;
+    }
+    if history.is_empty() {
+        println!("No tracked contributions yet.");
+        return;
+    }
+    println!("Recent contributions · latest {}", history.len());
+    let now = unix_now();
+    for entry in history {
+        let minutes = now.saturating_sub(entry.at) / 60;
+        let when = match minutes {
+            0 => "just now".into(),
+            1..60 => format!("{minutes} min ago"),
+            60..1440 => format!("{} h ago", minutes / 60),
+            _ => format!("{} d ago", minutes / 1440),
+        };
+        println!("{:<12} {} · {} · {} orange credit · {} leads · {} verified findings",
+                 when, contribution_label(&entry.kind), contribution_quality(&entry.quality),
+                 entry.points, entry.leads, entry.findings);
+    }
+}
+
 fn show(me: &Value) {
     if !me.is_object() { return; }
     if engine() {
@@ -829,8 +915,18 @@ fn show(me: &Value) {
            me["jobs_done"].as_u64().unwrap_or(0), me["hours_given"].as_f64().unwrap_or(0.0));
     if let Some(points) = me["points"].as_u64() { print!(" · {points} oranges credited"); }
     println!();
-    if let Some((done, total)) = archive_counts(&me["archive"]) {
-        println!("Archive progress · {} · {done} of {total} units verified", archive_percentage(done, total));
+    let archive = &me["archive"];
+    if let Some((done, total)) = archive_counts(archive) {
+        let combined = archive["lanes"].is_object();
+        let noun = if combined { "tracked work items completed" } else { "discovery windows completed" };
+        println!("Archive progress · {} · {done} of {total} {noun}", archive_percentage(done, total));
+        for (key, label) in ARCHIVE_LANES {
+            if let Some((lane_done, lane_total)) = archive_counts(&archive["lanes"][key]) {
+                println!("  {label} · {lane_done} of {lane_total} · {}", archive_percentage(lane_done, lane_total));
+            }
+        }
+    } else if me.get("archive").is_some() {
+        println!("Archive progress is unavailable.");
     }
     let quality = &me["quality"];
     if let (Some(accepted), Some(pending), Some(returned)) =
@@ -980,7 +1076,7 @@ fn lend(mut config: Config) -> ! {
         last_review_check.set(Instant::now());
         let Ok(me) = hub.account() else { return };
         if let Some(pending) = me["quality"]["pending"].as_u64() { review_pending.set(pending > 0); }
-        let summary = json!([me["points"], me["quality"], me["impact"], me["badges"], me["archive"]]);
+        let summary = json!([me["points"], me["quality"], me["impact"], me["badges"], me["archive"], me["history"]]);
         if *review_account.borrow() != summary {
             show(&me);
             review_account.replace(summary);
@@ -1028,7 +1124,11 @@ fn lend(mut config: Config) -> ! {
         }
         let light_only = config.mode == "cpu" || hub_tier == Some(0);
         let match_enabled = config.squeeze_archive && config.squeeze_archive_match && matches!(config.mode.as_str(), "cpu" | "both");
-        let cpu_runners: &[&str] = if match_enabled { &["archive.match"] } else { &[] };
+        let rapid_helper = config.rapid_ocr.as_ref().filter(|helper| config.squeeze_archive
+            && matches!(config.mode.as_str(), "cpu" | "both") && helper.ready());
+        let cpu_runners: Vec<_> = [(match_enabled, "archive.match"), (rapid_helper.is_some(), rapid_ocr::KIND)]
+            .into_iter().filter_map(|(enabled, kind)| enabled.then_some(kind)).collect();
+        let cpu_archive_ready = !cpu_runners.is_empty();
         if !engine() && update_at.is_none_or(|t| t.elapsed() > Duration::from_secs(86_400)) {
             update_at = Some(Instant::now());
             if let Some(release) = update::newer(&config.hub) {
@@ -1091,7 +1191,7 @@ fn lend(mut config: Config) -> ! {
                     }
                     set_title("The Squeeze · getting ready");
                     live(&format!("  Downloading models · last check {}", clock()));
-                    if !match_enabled {
+                    if !cpu_archive_ready {
                         let _ = hub.post("/v1/jobs/next", json!({
                             "models": [], "paused": true, "archive_ready": false,
                             "accepts": accepts, "archive": true, "hardware": hardware,
@@ -1102,7 +1202,7 @@ fn lend(mut config: Config) -> ! {
                 }
             }
         }
-        let hub_active = local_pause.is_none() && (archive_ready || match_enabled);
+        let hub_active = local_pause.is_none() && (archive_ready || cpu_archive_ready);
         let archive_models: Vec<String> = models.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect();
         let offered: Vec<Value> = models.iter().cloned().chain(member_models).collect();
         let answer = match hub.post("/v1/jobs/next", json!({"models": offered, "paused": !hub_active,
@@ -1164,6 +1264,8 @@ fn lend(mut config: Config) -> ! {
             }
             let reason = if memory_short {
                 "pictures wait until this computer has more free memory"
+            } else if hub_reason == "no matching work right now" && rapid_helper.is_some() {
+                "waiting for CPU image text and other eligible jobs"
             } else if hub_reason == "no matching work right now" && match_enabled {
                 "waiting for CPU archive matching and other eligible jobs"
             } else if hub_reason == "no matching work right now" && config.squeeze_archive
@@ -1201,6 +1303,10 @@ fn lend(mut config: Config) -> ! {
             announce_to(&mut last_reason, &format!("Squeezing {what}."));
             set_title("The Squeeze · squeezing");
             live(&format!("  Squeezing {what} · started {}", clock()));
+        } else if job["kind"] == rapid_ocr::KIND {
+            announce_to(&mut last_reason, "Squeezing a CPU image text job.");
+            set_title("The Squeeze · squeezing");
+            live(&format!("  Reading image text on the CPU · started {}", clock()));
         } else if job["kind"] == "archive.match" {
             announce_to(&mut last_reason, "Squeezing a CPU archive matching job.");
             set_title("The Squeeze · squeezing");
@@ -1230,7 +1336,10 @@ fn lend(mut config: Config) -> ! {
         };
         let started = Instant::now();
         ask_lane.lock().unwrap().busy = true;
-        let outcome = if job["kind"] == "archive.match" && !match_enabled {
+        let outcome = if job["kind"] == rapid_ocr::KIND {
+            rapid_helper.ok_or_else(|| "CPU image text is off on this computer".into())
+                .and_then(|helper| helper.process(job, &hub))
+        } else if job["kind"] == "archive.match" && !match_enabled {
             Err("Archive matching is off on this computer".into())
         } else if member_kind.is_some() {
             runner::run_job(&hub, job, &catalog, &hardware.backend, &ollama_url(), &archive_models)
@@ -1270,7 +1379,7 @@ fn lend(mut config: Config) -> ! {
                 if engine() {
                     // Only a job kind and its elapsed time cross the engine-to-window pipe.
                     let kind = job["kind"].as_str().unwrap_or_default();
-                    if matches!(kind, "archive.match" | "http.check" | "ollama.chat" | "member.image" | "member.upscale") {
+                    if matches!(kind, "ocr.rapid" | "archive.match" | "http.check" | "ollama.chat" | "member.image" | "member.upscale") {
                         println!("@timing {kind} {}", (seconds * 1000.0).round() as u64);
                     }
                 }
@@ -1665,7 +1774,7 @@ fn setup(args: &[String]) -> Config {
         hub, name, mode, token: answer["token"].as_str().unwrap_or_default().into(),
         max_jobs_per_hour: limit.parse().unwrap_or(0),
         idle_only: idle.to_lowercase().starts_with('y'), idle_minutes: 5, hours, paused: false,
-        pause_on_battery: true, pause_for_games: true, start_ollama: true, keep_activity_days: 7, answer_ask: true, squeeze_archive: true, squeeze_archive_match: archive_matching, work_notifications: false,
+        pause_on_battery: true, pause_for_games: true, start_ollama: true, keep_activity_days: 7, answer_ask: true, squeeze_archive: true, squeeze_archive_match: archive_matching, rapid_ocr: None, work_notifications: false,
         ..Default::default()
     };
     if let Err(e) = save_config(&config) { fail(&format!("Could not save settings: {e}")); }
@@ -1782,6 +1891,22 @@ fn main() {
             println!("CPU archive matching is {}. It runs in CPU or Both mode while Archive is enabled.",
                      if config.squeeze_archive_match { "on" } else { "off" });
         }
+        "rapid-ocr" => {
+            let mut config = need_config();
+            match args.get(1).map(String::as_str) {
+                Some("on") => {
+                    let path = args.get(2).map(PathBuf::from).unwrap_or_else(|| fail("Give the absolute CPU OCR helper path."));
+                    let sha256 = args.get(3).cloned().unwrap_or_else(|| fail("Give the CPU OCR helper SHA-256."));
+                    let helper = rapid_ocr::Helper { path, sha256 };
+                    helper.probe().unwrap_or_else(|error| fail(&error));
+                    config.rapid_ocr = Some(helper);
+                    println!("CPU image text is on in CPU or Both mode while Archive is enabled.");
+                }
+                Some("off") => { config.rapid_ocr = None; println!("CPU image text is off."); }
+                _ => fail("Use squeeze rapid-ocr on ABSOLUTE_HELPER_PATH SHA256 or squeeze rapid-ocr off."),
+            };
+            save_config(&config).expect("could not save settings");
+        }
         "mode" => {
             let mut config = need_config();
             let mode = args.get(1).map(String::as_str).filter(|value| matches!(*value, "cpu" | "gpu" | "both"))
@@ -1804,8 +1929,22 @@ fn main() {
                 Ok(me) => { show(&me); if config.paused { println!("Paused on this computer."); } }
                 Err(_) => eprintln!("Could not reach the hub."),
             }
-            if config.squeeze_archive_match && config.squeeze_archive && matches!(config.mode.as_str(), "cpu" | "both") {
-                println!("CPU archive matching is available while this computer is sharing.");
+            if config.squeeze_archive && matches!(config.mode.as_str(), "cpu" | "both") {
+                if config.squeeze_archive_match {
+                    println!("CPU archive matching is available while this computer is sharing.");
+                }
+                if let Some(helper) = config.rapid_ocr {
+                    if helper.ready() { println!("CPU image text is available while this computer is sharing."); }
+                    else { println!("CPU image text is unavailable: the helper pin or platform does not match."); }
+                }
+            }
+        }
+        "history" => {
+            let config = need_config();
+            let hub = Hub { url: config.hub.trim_end_matches('/').into(), token: config.token };
+            match hub.account() {
+                Ok(me) => show_history(&me, args.iter().any(|arg| arg == "--json")),
+                Err(_) => fail("Could not reach the hub for contribution history."),
             }
         }
         "run" => {
@@ -1815,7 +1954,8 @@ fn main() {
         }
         _ => {
             println!("squeeze            set up (first time), get ready, and start squeezing");
-            println!("squeeze setup | join | prepare | run | status | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
+            println!("squeeze setup | join | prepare | run | status | history [--json] | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
+            println!("squeeze rapid-ocr on ABSOLUTE_HELPER_PATH SHA256 | rapid-ocr off");
             println!("squeeze add images | add upscaling | remove images | remove upscaling");
             println!("Settings file: {}", config_path().display());
         }
@@ -1857,6 +1997,20 @@ mod tests {
         }
         let excluded = archive_match(&json!({"sets":[[1,2,3,4,5,6,7],[1,2,3,4,8,9,10]]})).unwrap();
         assert_eq!(excluded, json!({"pairs":[]}));
+    }
+
+    #[test]
+    fn history_is_bounded_preserves_credit_and_accepts_the_legacy_fallback() {
+        let row = json!({"at":25,"type":"archive.match","quality":"pending","points":0,"leads":1,"findings":0});
+        assert_eq!(contribution_history(&json!({})), None);
+        assert_eq!(contribution_history(&json!({"history":[]})), Some(Vec::new()));
+        let items = contribution_history(&json!({"history":[row.clone(), {"at": 23}]})).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].points, 0);
+        assert_eq!(contribution_label(&items[0].kind), "Archive matching");
+        assert_eq!(contribution_quality(&items[0].quality), "Pending review");
+        let window = contribution_history(&json!({"history": vec![row; 24]})).unwrap();
+        assert_eq!(window.len(), 20);
     }
 
     #[test]

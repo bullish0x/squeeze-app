@@ -173,6 +173,7 @@ function detailText() {
   if (st === "squeezing") {
     const current = {
       "archive.match": "Comparing archive fingerprints on your CPU.",
+      "ocr.rapid": "Reading image text on your CPU.",
       "http.check": "Checking an archived link.",
       "ollama.chat": "Running an archive model job.",
       "member.image": "Running an image job.",
@@ -182,6 +183,7 @@ function detailText() {
   }
   if (st === "standing by") {
     const c = S.config || {};
+    if (c.squeeze_archive && c.rapid_ocr && ["cpu", "both"].includes(c.mode)) return "Ready for CPU image text and other eligible jobs. It checks again automatically.";
     if (c.squeeze_archive && c.squeeze_archive_match && ["cpu", "both"].includes(c.mode)) return "Ready for CPU archive matching and other eligible jobs. It checks again automatically.";
     if (c.squeeze_archive && ["cpu", "both"].includes(c.mode)) return "Waiting for eligible jobs. Enable CPU archive matching in Settings to help compare archive fingerprints.";
     return "Ready and waiting for jobs that fit this computer.";
@@ -196,6 +198,45 @@ function detailText() {
     return last ? `${last.text}. Downloads finish here before any archive work starts.` : "Downloading the models this tier needs before archive work starts.";
   }
   return "Checking Ollama and the model…";
+}
+
+const archiveLanes = [
+  ["discovery", "Discovery windows"], ["ocr", "Image text"], ["matching", "Archive matching"],
+  ["links", "Link checks"], ["rapid", "CPU image text"],
+];
+const contributionKinds = {
+  "archive.match": "Archive matching", "ocr.glm": "Image text", "ocr.rapid": "CPU image text",
+  "http.check": "Link check", "discovery.text": "Archive reading", "ollama.chat": "Archive reading",
+  "discovery.visual": "Visual reading", "grok.read": "Archive lead review", "review.long": "Archive review",
+  "review.deep": "Archive review", member: "Member job", "member.image": "Image job", "member.upscale": "Upscale job",
+};
+const contributionStates = {
+  accepted: "Accepted", pending: "Pending review", returned: "Returned",
+  failed: "Failed", direct: "Credited", legacy: "Historical",
+};
+const count = (value) => Number.isSafeInteger(value) && value >= 0;
+const validProgress = (part) => part && count(part.done) && count(part.total) && part.total > 0 && part.done <= part.total;
+function progressPercent({done, total}) {
+  if (done === total) return "100%";
+  const denominator = BigInt(total);
+  const units = Math.min(99999, Number((BigInt(done) * 100000n + denominator / 2n) / denominator));
+  return done > 0 && units === 0 ? "<0.001%" : `${(units / 1000).toFixed(3)}%`;
+}
+
+function renderContributionHistory(history) {
+  const panel = $("#contribution-history");
+  panel.hidden = !Array.isArray(history);
+  if (panel.hidden) return;
+  const entries = history.slice(0, 20).filter((row) => row && count(row.at) && row.at <= 8_640_000_000_000
+    && count(row.points) && count(row.leads) && count(row.findings));
+  const body = $("#contribution-entries");
+  const html = entries.length ? `<table><thead><tr><th scope="col">Job and time</th><th scope="col">Review</th><th scope="col">Oranges</th><th scope="col">Leads</th><th scope="col">Findings</th></tr></thead>
+    <tbody>${entries.map((row) => {
+      const date = new Date(row.at * 1000);
+      return `<tr><th scope="row">${esc(contributionKinds[row.type] || "Other job")}<time datetime="${date.toISOString()}">${esc(date.toLocaleString([], {dateStyle:"short", timeStyle:"short"}))}</time></th>
+        <td>${esc(contributionStates[row.quality] || "Unspecified")}</td><td>${row.points}</td><td>${row.leads}</td><td>${row.findings}</td></tr>`;
+    }).join("")}</tbody></table>` : '<p class="muted">No tracked contributions yet.</p>';
+  if (body.innerHTML !== html) body.innerHTML = html;
 }
 
 function renderMain() {
@@ -245,6 +286,7 @@ function renderMain() {
   go.dataset.act = st === "ready" ? "start" : st === "stopped" ? "again" : "stop";
 
   renderStanding(me);
+  renderContributionHistory(me.history);
   const impact = me.impact;
   const quality = me.quality;
   const impactBox = $("#impact");
@@ -335,13 +377,16 @@ function renderRail() {
     ? trackHtml(ladder, S.tier) + runsHtml(ladder, S.tier)
     : `<p class="muted">Checking which tier this computer is…</p>`;
   const archive = S.me?.archive;
-  if (archive && Number.isSafeInteger(archive.done) && Number.isSafeInteger(archive.total) && archive.total > 0 && archive.done >= 0 && archive.done <= archive.total) {
-    const total = BigInt(archive.total);
-    const units = Math.min(99999, Number((BigInt(archive.done) * 100000n + total / 2n) / total));
-    const percent = archive.done === archive.total ? "100%" : archive.done > 0 && units === 0 ? "<0.001%" : `${(units / 1000).toFixed(3)}%`;
-    html += `<div class="runs"><h3>Archive progress</h3><p><strong>${esc(percent)}</strong> · ${archive.done.toLocaleString()} of ${archive.total.toLocaleString()} archive units verified</p>
-      <progress max="${archive.total}" value="${archive.done}" aria-label="Verified archive units"></progress></div>`;
-  } else if (archive === null) {
+  if (validProgress(archive)) {
+    const combined = archive.lanes && typeof archive.lanes === "object";
+    const noun = combined ? "tracked work items completed" : "discovery windows completed";
+    const lanes = archiveLanes.flatMap(([key, name]) => {
+      const lane = archive.lanes?.[key];
+      return validProgress(lane) ? [`<li><span>${name}</span><span>${lane.done.toLocaleString()} / ${lane.total.toLocaleString()} · ${esc(progressPercent(lane))}</span></li>`] : [];
+    }).join("");
+    html += `<div class="runs"><h3>Archive progress</h3><p><strong>${esc(progressPercent(archive))}</strong> · ${archive.done.toLocaleString()} of ${archive.total.toLocaleString()} ${noun}</p>
+      <progress max="${archive.total}" value="${archive.done}" aria-label="Completed archive work items"></progress>${lanes ? `<ul class="archive-lanes">${lanes}</ul>` : ""}</div>`;
+  } else if (archive === null || typeof archive === "object") {
     html += '<p class="muted">Archive progress is unavailable.</p>';
   }
   if (S.hub_health) html += `<p class="muted">Hub · ${esc(S.hub_health)}</p>`;
@@ -349,7 +394,7 @@ function renderRail() {
     const [load, used, total] = S.gpu_usage;
     html += `<p class="muted">System-wide GPU use · ${load}% · ${(used / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} GiB VRAM</p>`;
   }
-  const timingLabels = { "archive.match": "CPU archive matching", "http.check": "Link checks", "ollama.chat": "Archive model jobs", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
+  const timingLabels = { "archive.match": "CPU archive matching", "ocr.rapid": "CPU image text", "http.check": "Link checks", "ollama.chat": "Archive model jobs", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
   const timings = Array.isArray(S.timings) ? S.timings : [];
   if (timings.length) {
     html += `<div class="runs"><h3>Observed job times</h3>
