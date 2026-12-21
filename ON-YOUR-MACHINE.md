@@ -20,10 +20,12 @@ network can connect to it.
 | `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |
 | Public `https://` websites | Link-check jobs (any computer, including CPU-only) | One `HEAD` request to see whether an archived link still works |
 
+CPU archive matching compares small, opaque fingerprint sets in memory. It returns pair indexes and overlap counts to the usual hub result endpoint. It needs no Ollama, additional network requests, downloads, or storage.
+
 **The hub.** The app talks to these hub addresses, all over HTTPS with your key:
 
 - `POST /v1/register` once, when you join with a code
-- `GET /v1/me`, `POST /v1/me/name` for your stats and your optional leaderboard name
+- `GET /v1/me`, `POST /v1/me/name` for your stats and your optional leaderboard name. The app checks updated review totals while a submitted job is pending
 - `GET /v1/needs` for the models your tier uses
 - `POST /v1/jobs/next`, then `GET /v1/jobs/{id}/input`, `GET /v1/media/{id}`, `POST /v1/jobs/{id}/heartbeat` and `POST /v1/jobs/{id}/result` to do a job
 - `GET /v1/runner/catalog` for the list of pinned picture models
@@ -96,6 +98,7 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
 | Setting | Default | Where to change it |
 |---|---|---|
 | Archive work | **On** | Settings → What I squeeze → Archive |
+| CPU archive matching | Off | Settings → What I squeeze or `squeeze archive-matching on`. Uses CPU/Both mode when Archive is enabled. |
 | Answer Ask questions (Mid GPU and up) | **On** | Settings → Answer Ask questions |
 | Start Ollama if it isn't running | **On** | Settings |
 | Pause on battery, pause for games | **On** | Settings |

@@ -88,6 +88,8 @@ struct Config {
     #[serde(default = "on")]
     squeeze_archive: bool,
     #[serde(default)]
+    squeeze_archive_match: bool,
+    #[serde(default)]
     squeeze_images: bool,
     #[serde(default)]
     squeeze_upscale: bool,
@@ -593,6 +595,10 @@ impl Hub {
             .set("authorization", &format!("Bearer {}", self.token)).send_json(body)?
             .into_json()?)
     }
+    fn account(&self) -> Result<Value, ureq::Error> {
+        Ok(agent(15).get(&format!("{}/v1/me", self.url))
+            .set("authorization", &format!("Bearer {}", self.token)).call()?.into_json()?)
+    }
     fn get_bytes(&self, path: &str) -> Result<Vec<u8>, ureq::Error> {
         let response = agent(120).get(&format!("{}{}", self.url, path))
             .set("authorization", &format!("Bearer {}", self.token)).call()?;
@@ -642,7 +648,7 @@ fn safe_chat_request(input: &Value, installed: &[Value]) -> Result<Value, String
         messages.push(clean);
     }
     let mut options = serde_json::Map::new();
-    for key in ["temperature", "num_ctx", "num_predict", "seed", "top_p", "top_k"] {
+    for key in ["temperature", "num_ctx", "num_predict", "seed", "top_p", "top_k", "repeat_penalty", "repeat_last_n"] {
         if let Some(v) = input["options"].get(key).and_then(|v| clamp_chat_option(key, v)) { options.insert(key.into(), v); }
     }
     let mut request = json!({"model": model, "messages": messages, "stream": false, "options": options});
@@ -655,6 +661,8 @@ fn clamp_chat_option(key: &str, v: &Value) -> Option<Value> {
     match key {
         "temperature" => v.as_f64().map(|n| json!(n.clamp(0.0, 2.0))),
         "top_p" => v.as_f64().map(|n| json!(n.clamp(0.0, 1.0))),
+        "repeat_penalty" => v.as_f64().map(|n| json!(n.clamp(0.0, 2.0))),
+        "repeat_last_n" => v.as_i64().map(|n| json!(n.clamp(-1, 2048))),
         "num_ctx" => v.as_u64().or_else(|| v.as_f64().map(|n| n as u64)).map(|n| json!(n.clamp(256, 32_768))),
         "num_predict" => v.as_u64().or_else(|| v.as_f64().map(|n| n as u64)).map(|n| json!(n.clamp(1, 4_096))),
         "top_k" => v.as_u64().or_else(|| v.as_f64().map(|n| n as u64)).map(|n| json!(n.clamp(1, 200))),
@@ -714,9 +722,41 @@ fn public_addrs(netloc: &str) -> io::Result<Vec<std::net::SocketAddr>> {
     Ok(addrs)
 }
 
+/// Compare sorted, unique fingerprint sets. A pair is a lead, not a verified duplicate.
+fn archive_match(input: &Value) -> Result<Value, String> {
+    let invalid = "invalid archive matching input";
+    let incoming = input["sets"].as_array().filter(|sets| (2..=96).contains(&sets.len())).ok_or(invalid)?;
+    let mut sets = Vec::with_capacity(incoming.len());
+    for set in incoming {
+        let items = set.as_array().filter(|items| (4..=96).contains(&items.len())).ok_or(invalid)?;
+        let values = items.iter().map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
+            .collect::<Option<Vec<_>>>().ok_or(invalid)?;
+        if values.windows(2).any(|pair| pair[0] >= pair[1]) { return Err(invalid.into()); }
+        sets.push(values);
+    }
+    let mut pairs = Vec::new();
+    for (i, a) in sets.iter().enumerate() {
+        for (j, b) in sets.iter().enumerate().skip(i + 1) {
+            let (mut left, mut right, mut shared) = (0, 0, 0);
+            while left < a.len() && right < b.len() {
+                match a[left].cmp(&b[right]) {
+                    std::cmp::Ordering::Less => left += 1,
+                    std::cmp::Ordering::Greater => right += 1,
+                    std::cmp::Ordering::Equal => { left += 1; right += 1; shared += 1; }
+                }
+            }
+            if shared >= 4 && 2 * shared >= a.len() + b.len() - shared {
+                pairs.push([i, j, shared]);
+            }
+        }
+    }
+    Ok(json!({ "pairs": pairs }))
+}
+
 /// Runs one job in memory and returns the output to send back.
 fn run_job(hub: &Hub, job: &Value, installed: &[Value]) -> Result<Value, String> {
     match job["kind"].as_str() {
+        Some("archive.match") => archive_match(&job["input"]),
         Some("ollama.chat") => {
             let mut request = safe_chat_request(&job["input"], installed)?;
             // Images arrive separately as opaque media ids and are inlined only in memory.
@@ -766,10 +806,80 @@ fn run_job(hub: &Hub, job: &Value, installed: &[Value]) -> Result<Value, String>
     }
 }
 
+fn archive_counts(archive: &Value) -> Option<(u64, u64)> {
+    let (done, total) = (archive["done"].as_u64()?, archive["total"].as_u64()?);
+    (done <= total && total > 0).then_some((done, total))
+}
+
+fn archive_percentage(done: u64, total: u64) -> String {
+    if done == total { return "100%".into(); }
+    let units = ((u128::from(done) * 100_000 + u128::from(total) / 2) / u128::from(total)).min(99_999);
+    if done > 0 && units == 0 { return "<0.001%".into(); }
+    format!("{}.{:03}%", units / 1000, units % 1000)
+}
+
 fn show(me: &Value) {
-    if me.is_null() { return; }
-    println!("The Squeeze · {} oranges squeezed · {} h given",
-             me["jobs_done"].as_u64().unwrap_or(0), me["hours_given"].as_f64().unwrap_or(0.0));
+    if !me.is_object() { return; }
+    if engine() {
+        // Keep account fields on the structured pipe. Raw job content never crosses it.
+        println!("@account {me}");
+        return;
+    }
+    print!("The Squeeze · {} jobs completed · {} h given",
+           me["jobs_done"].as_u64().unwrap_or(0), me["hours_given"].as_f64().unwrap_or(0.0));
+    if let Some(points) = me["points"].as_u64() { print!(" · {points} oranges credited"); }
+    println!();
+    if let Some((done, total)) = archive_counts(&me["archive"]) {
+        println!("Archive progress · {} · {done} of {total} units verified", archive_percentage(done, total));
+    }
+    let quality = &me["quality"];
+    if let (Some(accepted), Some(pending), Some(returned)) =
+        (quality["accepted"].as_u64(), quality["pending"].as_u64(), quality["returned"].as_u64())
+    {
+        println!("Review · {accepted} accepted · {pending} pending · {returned} returned");
+    }
+    let impact = &me["impact"];
+    if let (Some(leads), Some(findings)) = (impact["leads"].as_u64(), impact["findings"].as_u64()) {
+        println!("Tracked impact · {leads} leads · {findings} verified findings");
+    }
+    if let Some(badges) = me["badges"].as_array() {
+        let labels: Vec<&str> = badges.iter().filter_map(|badge| badge["label"].as_str()).collect();
+        if !labels.is_empty() { println!("Achievements · {}", labels.join(" · ")); }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+struct JobReceipt {
+    seconds: u64,
+    points: Option<u64>,
+    pending: bool,
+    potential_points: Option<u64>,
+}
+
+impl JobReceipt {
+    fn from_hub(seconds: f64, value: &Value) -> Self {
+        Self {
+            seconds: seconds.round() as u64,
+            points: value["points"].as_u64(),
+            pending: value["pending"] == true,
+            potential_points: value["potential_points"].as_u64(),
+        }
+    }
+
+    fn status(&self) -> String {
+        let mut status = if self.pending { "Job submitted for review".to_owned() } else { "Job accepted".to_owned() };
+        if let Some(points) = self.points {
+            let unit = if points == 1 { "orange" } else { "oranges" };
+            status.push_str(&format!(" · {points} {unit} credited"));
+        }
+        if self.pending {
+            if let Some(points) = self.potential_points.filter(|points| *points > 0) {
+                let unit = if points == 1 { "orange" } else { "oranges" };
+                status.push_str(&format!(" · up to {points} {unit} if accepted"));
+            }
+        }
+        status
+    }
 }
 
 // ------------------------------------------------------------------ showing that it runs
@@ -849,6 +959,9 @@ fn lend(mut config: Config) -> ! {
     let mut last_work_wake: Option<Instant> = None;
     let mut waiting_for_idle_start = config.start_when_idle;
     let mut session_done = 0u32;
+    let review_pending = std::cell::Cell::new(false);
+    let review_account = std::cell::RefCell::new(Value::Null);
+    let last_review_check = std::cell::Cell::new(Instant::now());
     // Ask answers: a socket to the hub's answer lane, open only while squeezing and while the hub offers it.
     let ask_lane = lane::start(&hub.url);
     // Member work: the hub's pinned models, refreshed every ten minutes.
@@ -856,15 +969,34 @@ fn lend(mut config: Config) -> ! {
     let mut catalog = runner::catalog(&hub);
     let mut catalog_at = Instant::now();
     set_title("The Squeeze · starting");
-    // A computer without a usable graphics card only does link checks, which need no model and no Ollama.
+    // CPU archive jobs need no model and no Ollama.
     let mut hub_tier = None::<u64>;
     let mut tier_key = (hardware.vram_mb, hardware.backend, config.mode.clone());
     let mut fresh = true;
     // In a terminal, say once a day when a newer release is out.
     let mut update_at: Option<Instant> = None;
+    let check_reviews = || {
+        if !review_pending.get() || last_review_check.get().elapsed() < Duration::from_secs(20) { return; }
+        last_review_check.set(Instant::now());
+        let Ok(me) = hub.account() else { return };
+        if let Some(pending) = me["quality"]["pending"].as_u64() { review_pending.set(pending > 0); }
+        let summary = json!([me["points"], me["quality"], me["impact"], me["badges"], me["archive"]]);
+        if *review_account.borrow() != summary {
+            show(&me);
+            review_account.replace(summary);
+        }
+    };
+    let wait = |secs: u64| {
+        let until = Instant::now() + Duration::from_secs(secs);
+        while review_pending.get() && Instant::now() < until {
+            thread::sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_secs(20)));
+            check_reviews();
+        }
+        thread::sleep(until.saturating_duration_since(Instant::now()));
+    };
     loop {
         config = load_config().unwrap_or(config);
-        let wait = |secs: u64| thread::sleep(Duration::from_secs(secs));
+        check_reviews();
         if hardware_at.elapsed() > Duration::from_secs(600) {
             raw_hardware = detect_hardware();
             hardware_at = Instant::now();
@@ -876,6 +1008,12 @@ fn lend(mut config: Config) -> ! {
             match hub.post("/v1/jobs/next", json!({"models": [], "hardware": hardware, "paused": true, "fresh": fresh, "archive_ready": false, "mode": config.mode}), 30) {
                 Ok(v) => {
                     show(&v["me"]);
+                    if fresh {
+                        if let Ok(me) = hub.account() {
+                            if me["quality"]["pending"].as_u64().is_some_and(|n| n > 0) { review_pending.set(true); }
+                            show(&me);
+                        }
+                    }
                     hub_tier = v["me"]["tier"].as_u64();
                     tier_key = key;
                     fresh = false;
@@ -889,6 +1027,8 @@ fn lend(mut config: Config) -> ! {
             }
         }
         let light_only = config.mode == "cpu" || hub_tier == Some(0);
+        let match_enabled = config.squeeze_archive && config.squeeze_archive_match && matches!(config.mode.as_str(), "cpu" | "both");
+        let cpu_runners: &[&str] = if match_enabled { &["archive.match"] } else { &[] };
         if !engine() && update_at.is_none_or(|t| t.elapsed() > Duration::from_secs(86_400)) {
             update_at = Some(Instant::now());
             if let Some(release) = update::newer(&config.hub) {
@@ -951,22 +1091,24 @@ fn lend(mut config: Config) -> ! {
                     }
                     set_title("The Squeeze · getting ready");
                     live(&format!("  Downloading models · last check {}", clock()));
-                    let _ = hub.post("/v1/jobs/next", json!({
-                        "models": [], "paused": true, "archive_ready": false,
-                        "accepts": accepts, "archive": true, "hardware": hardware,
-                    }), 30);
-                    wait(30);
-                    continue;
+                    if !match_enabled {
+                        let _ = hub.post("/v1/jobs/next", json!({
+                            "models": [], "paused": true, "archive_ready": false,
+                            "accepts": accepts, "archive": true, "hardware": hardware,
+                        }), 30);
+                        wait(30);
+                        continue;
+                    }
                 }
             }
         }
-        let hub_active = local_pause.is_none() && archive_ready;
+        let hub_active = local_pause.is_none() && (archive_ready || match_enabled);
         let archive_models: Vec<String> = models.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect();
         let offered: Vec<Value> = models.iter().cloned().chain(member_models).collect();
         let answer = match hub.post("/v1/jobs/next", json!({"models": offered, "paused": !hub_active,
                                                            "archive_ready": archive_ready, "accepts": accepts,
                                                            "archive": config.squeeze_archive, "hardware": hardware,
-                                                           "mode": config.mode, "work_notifications": config.work_notifications}), 30) {
+                                                           "mode": config.mode, "work_notifications": config.work_notifications, "runners": cpu_runners}), 30) {
             Ok(v) => v,
             Err(e) => {
                 if let ureq::Error::Status(401, _) = e {
@@ -982,18 +1124,18 @@ fn lend(mut config: Config) -> ! {
         {
             let mut l = ask_lane.lock().unwrap();
             l.ticket = answer["answer_lane"]["ticket"].as_str().map(String::from);
-            l.answers = config.answer_ask && !light_only;
+            l.answers = config.answer_ask && !light_only && archive_ready;
             l.work = config.work_notifications && config.squeeze_archive;
             l.on = hub_active && (l.answers || l.work) && l.ticket.is_some();
         }
-        if !archive_ready && local_pause.is_none() {
+        if !hub_active && local_pause.is_none() {
             wait(30);
             continue;
         }
         if let Some(reason) = local_pause {
             announce_to(&mut last_reason, &reason);
             set_title("The Squeeze · paused");
-            live(&format!("  Paused · last check-in {} · {session_done} oranges this session", clock()));
+            live(&format!("  Paused · last check-in {} · {session_done} jobs this session", clock()));
             wait(60);
             continue;
         }
@@ -1020,10 +1162,18 @@ fn lend(mut config: Config) -> ! {
                 wait(answer["retry_after"].as_u64().unwrap_or(30).clamp(15, 120));
                 continue;
             }
-            let reason = if memory_short { "pictures wait until this computer has more free memory" } else { hub_reason };
+            let reason = if memory_short {
+                "pictures wait until this computer has more free memory"
+            } else if hub_reason == "no matching work right now" && match_enabled {
+                "waiting for CPU archive matching and other eligible jobs"
+            } else if hub_reason == "no matching work right now" && config.squeeze_archive
+                && matches!(config.mode.as_str(), "cpu" | "both") && !engine()
+            {
+                "no matching work right now. Enable optional CPU work with `squeeze archive-matching on`"
+            } else { hub_reason };
             announce_to(&mut last_reason, &format!("Standing by: {reason}."));
             set_title("The Squeeze · standing by");
-            live(&format!("  Running, standing by · last check-in {} · {session_done} oranges this session", clock()));
+            live(&format!("  Running, standing by · last check-in {} · {session_done} jobs this session", clock()));
             let seconds = answer["retry_after"].as_u64().unwrap_or(60).clamp(15, 600);
             if config.work_notifications && config.squeeze_archive && !memory_short
                 && hub_reason == "no matching work right now"
@@ -1043,6 +1193,7 @@ fn lend(mut config: Config) -> ! {
             continue;
         }
         let id = job["id"].as_str().unwrap_or_default().to_string();
+        if engine() { println!("@job-kind {}", job["kind"].as_str().unwrap_or_default()); }
         let model = job["model"].as_str().filter(|m| !m.is_empty()).unwrap_or("the processor").to_string();
         // Member work shows only its kind: never the prompt, the model or the picture.
         let member_kind = job["kind"].as_str().and_then(|k| k.strip_prefix("member.")).map(|k| if k == "image" { "an image job" } else if k == "upscale" { "an upscale job" } else { "a member job" });
@@ -1050,10 +1201,14 @@ fn lend(mut config: Config) -> ! {
             announce_to(&mut last_reason, &format!("Squeezing {what}."));
             set_title("The Squeeze · squeezing");
             live(&format!("  Squeezing {what} · started {}", clock()));
-        } else {
-            announce_to(&mut last_reason, &format!("Squeezing oranges for the archive with {model}."));
+        } else if job["kind"] == "archive.match" {
+            announce_to(&mut last_reason, "Squeezing a CPU archive matching job.");
             set_title("The Squeeze · squeezing");
-            live(&format!("  Squeezing an orange with {model} · started {}", clock()));
+            live(&format!("  Matching archive records · started {}", clock()));
+        } else {
+            announce_to(&mut last_reason, &format!("Squeezing an archive job with {model}."));
+            set_title("The Squeeze · squeezing");
+            live(&format!("  Squeezing a job with {model} · started {}", clock()));
         }
             // Heartbeats keep the lease while a long job runs.
         let done = Arc::new(AtomicBool::new(false));
@@ -1075,7 +1230,9 @@ fn lend(mut config: Config) -> ! {
         };
         let started = Instant::now();
         ask_lane.lock().unwrap().busy = true;
-        let outcome = if member_kind.is_some() {
+        let outcome = if job["kind"] == "archive.match" && !match_enabled {
+            Err("Archive matching is off on this computer".into())
+        } else if member_kind.is_some() {
             runner::run_job(&hub, job, &catalog, &hardware.backend, &ollama_url(), &archive_models)
         } else { run_job(&hub, job, &models) };
         ask_lane.lock().unwrap().busy = false;
@@ -1113,12 +1270,22 @@ fn lend(mut config: Config) -> ! {
                 if engine() {
                     // Only a job kind and its elapsed time cross the engine-to-window pipe.
                     let kind = job["kind"].as_str().unwrap_or_default();
-                    if matches!(kind, "http.check" | "ollama.chat" | "member.image" | "member.upscale") {
+                    if matches!(kind, "archive.match" | "http.check" | "ollama.chat" | "member.image" | "member.upscale") {
                         println!("@timing {kind} {}", (seconds * 1000.0).round() as u64);
                     }
                 }
-                live(&format!("  Done in {seconds:.0} s at {} · {session_done} oranges this session", clock()));
-                if session_done % 10 == 1 { print!("\r{:<78}\r", ""); show(&v["me"]); }
+                let feedback = JobReceipt::from_hub(seconds, &v);
+                if feedback.pending && !review_pending.replace(true) { last_review_check.set(Instant::now()); }
+                if engine() {
+                    println!("@receipt {}", json!({"receipt": feedback, "me": v["me"]}));
+                } else {
+                    println!("{} · {session_done} jobs this session", feedback.status());
+                    show(&v["me"]);
+                }
+            }
+            Ok(v) if succeeded && v["ok"] == true => {
+                announce_to(&mut last_reason, "Job returned by the hub without credit.");
+                show(&v["me"]);
             }
             Ok(_) => announce_to(&mut last_reason, "Job did not complete successfully."),
             Err(e) => announce_to(&mut last_reason, &format!("Could not hand in a job: {}.", hub_error(&e))),
@@ -1466,7 +1633,11 @@ fn setup(args: &[String]) -> Config {
         invite = ask("Paste your join code from gpu.tanggang.life", "");
     }
     let mut name = flag(args, "--name").unwrap_or_default();
-    let default_mode = if hw.vram_mb > 0 { "gpu" } else { "cpu" };
+    let mut archive_matching = args.iter().any(|arg| arg == "--archive-matching");
+    if interactive && !archive_matching {
+        archive_matching = ask("Help compare archive fingerprints on this CPU (y/n)", "n").eq_ignore_ascii_case("y");
+    }
+    let default_mode = if hw.vram_mb == 0 { "cpu" } else if archive_matching { "both" } else { "gpu" };
     let (mut mode, mut limit, mut idle, mut hours) = (
         flag(args, "--mode").unwrap_or_else(|| default_mode.into()), flag(args, "--max-per-hour").unwrap_or_else(|| "0".into()),
         flag(args, "--idle-only").unwrap_or_else(|| "n".into()), flag(args, "--hours").unwrap_or_default());
@@ -1474,7 +1645,7 @@ fn setup(args: &[String]) -> Config {
         name = ask("Nickname (optional, anything you like)", "");
         if !yes("Squeeze any time your computer is on, with no limits? Say n to set hours or idle-only") {
             mode = ask("Use GPU, CPU or both (gpu/cpu/both)", default_mode);
-            limit = ask("Most oranges per hour (0 for no limit)", "0");
+            limit = ask("Most jobs per hour (0 for no limit)", "0");
             idle = ask("Only squeeze when this computer is idle (y/n)", "n");
             hours = ask("Squeeze hours, e.g. 22-8 (blank for any time)", "");
         }
@@ -1494,7 +1665,7 @@ fn setup(args: &[String]) -> Config {
         hub, name, mode, token: answer["token"].as_str().unwrap_or_default().into(),
         max_jobs_per_hour: limit.parse().unwrap_or(0),
         idle_only: idle.to_lowercase().starts_with('y'), idle_minutes: 5, hours, paused: false,
-        pause_on_battery: true, pause_for_games: true, start_ollama: true, keep_activity_days: 7, answer_ask: true, squeeze_archive: true, work_notifications: false,
+        pause_on_battery: true, pause_for_games: true, start_ollama: true, keep_activity_days: 7, answer_ask: true, squeeze_archive: true, squeeze_archive_match: archive_matching, work_notifications: false,
         ..Default::default()
     };
     if let Err(e) = save_config(&config) { fail(&format!("Could not save settings: {e}")); }
@@ -1600,20 +1771,41 @@ fn main() {
             save_config(&config).expect("could not save settings");
             println!("{label}: on. The Squeeze runs them for members when there's no archive work.");
         }
+        "archive-matching" => {
+            let mut config = need_config();
+            config.squeeze_archive_match = match args.get(1).map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => fail("Use squeeze archive-matching on or off."),
+            };
+            save_config(&config).expect("could not save settings");
+            println!("CPU archive matching is {}. It runs in CPU or Both mode while Archive is enabled.",
+                     if config.squeeze_archive_match { "on" } else { "off" });
+        }
+        "mode" => {
+            let mut config = need_config();
+            let mode = args.get(1).map(String::as_str).filter(|value| matches!(*value, "cpu" | "gpu" | "both"))
+                .unwrap_or_else(|| fail("Use squeeze mode cpu, gpu or both."));
+            config.mode = mode.into();
+            save_config(&config).expect("could not save settings");
+            println!("Resource mode: {mode}. The next check-in applies it.");
+        }
         "hardware" => println!("{:#?}", detect_hardware()),
         "pause" | "resume" => {
             let mut config = need_config();
             config.paused = command == "pause";
             save_config(&config).expect("could not save settings");
-            println!("{}", if config.paused { "Paused. The current orange finishes first." } else { "Back to squeezing." });
+            println!("{}", if config.paused { "Paused. The current job finishes first." } else { "Back to squeezing." });
         }
         "status" => {
             let config = need_config();
-            let response = agent(15).get(&format!("{}/v1/me", config.hub.trim_end_matches('/')))
-                .set("authorization", &format!("Bearer {}", config.token)).call();
-            match response.ok().and_then(|r| r.into_json::<Value>().ok()) {
-                Some(me) => { show(&me); if config.paused { println!("Paused on this computer."); } }
-                None => eprintln!("Could not reach the hub."),
+            let hub = Hub { url: config.hub.trim_end_matches('/').into(), token: config.token };
+            match hub.account() {
+                Ok(me) => { show(&me); if config.paused { println!("Paused on this computer."); } }
+                Err(_) => eprintln!("Could not reach the hub."),
+            }
+            if config.squeeze_archive_match && config.squeeze_archive && matches!(config.mode.as_str(), "cpu" | "both") {
+                println!("CPU archive matching is available while this computer is sharing.");
             }
         }
         "run" => {
@@ -1623,7 +1815,7 @@ fn main() {
         }
         _ => {
             println!("squeeze            set up (first time), get ready, and start squeezing");
-            println!("squeeze setup | join | prepare | run | status | pause | resume | hardware");
+            println!("squeeze setup | join | prepare | run | status | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
             println!("squeeze add images | add upscaling | remove images | remove upscaling");
             println!("Settings file: {}", config_path().display());
         }
@@ -1648,6 +1840,43 @@ mod tests {
         let mut recent = vec![100, 101, 3699, 3701];
         retain_past_hour(&mut recent, 3700);
         assert_eq!(recent, [101, 3699]);
+    }
+
+    #[test]
+    fn archive_matching_validates_sets_and_returns_sorted_pairs() {
+        let output = archive_match(&json!({"sets":[[1,2,3,4],[1,2,3,4,5],[4,5,6,7],[1,2,3,4]]})).unwrap();
+        assert_eq!(output, json!({"pairs":[[0,1,4],[0,3,4],[1,3,4]]}));
+        for invalid in [
+            json!({"sets":[[1,2,3,4]]}),
+            json!({"sets":[[1,2,3,4],[1,2,2,4]]}),
+            json!({"sets":[[1,2,3,4],[1,3,2,4]]}),
+            json!({"sets":[[1,2,3,4],[0,1,2,4294967296u64]]}),
+            json!({"sets":[[1,2,3,4],[1,2,3,4.0]]}),
+        ] {
+            assert!(archive_match(&invalid).is_err());
+        }
+        let excluded = archive_match(&json!({"sets":[[1,2,3,4,5,6,7],[1,2,3,4,8,9,10]]})).unwrap();
+        assert_eq!(excluded, json!({"pairs":[]}));
+    }
+
+    #[test]
+    fn archive_progress_does_not_round_to_complete_and_rejects_invalid_counts() {
+        assert_eq!(archive_percentage(9999, 10000), "99.990%");
+        assert_eq!(archive_percentage(1, 1_000_000), "<0.001%");
+        assert_eq!(archive_percentage(24_400, 55_584), "43.898%");
+        assert_eq!(archive_percentage(999_999, 1_000_000), "99.999%");
+        assert_eq!(archive_percentage(100, 100), "100%");
+        assert_eq!(archive_counts(&json!({"done":3,"total":2})), None);
+        assert_eq!(archive_counts(&json!({"done":0,"total":0})), None);
+        assert_eq!(archive_counts(&Value::Null), None);
+    }
+
+    #[test]
+    fn receipts_distinguish_pending_actual_and_legacy_credit() {
+        assert_eq!(JobReceipt::from_hub(1.0, &json!({"points":0,"pending":true,"potential_points":3})).status(),
+            "Job submitted for review · 0 oranges credited · up to 3 oranges if accepted");
+        assert_eq!(JobReceipt::from_hub(1.0, &json!({"points":2})).status(), "Job accepted · 2 oranges credited");
+        assert_eq!(JobReceipt::from_hub(1.0, &json!({})).status(), "Job accepted");
     }
 
     #[test]
@@ -1702,6 +1931,10 @@ mod tests {
 
     #[test]
     fn chat_options_are_capped() {
+        assert_eq!(clamp_chat_option("repeat_penalty", &json!(1.12)), Some(json!(1.12)));
+        assert_eq!(clamp_chat_option("repeat_penalty", &json!(12.0)), Some(json!(2.0)));
+        assert_eq!(clamp_chat_option("repeat_last_n", &json!(128)), Some(json!(128)));
+        assert_eq!(clamp_chat_option("repeat_last_n", &json!(12345)), Some(json!(2048)));
         assert_eq!(clamp_chat_option("num_ctx", &json!(999_999)).unwrap(), json!(32_768));
         assert_eq!(clamp_chat_option("num_predict", &json!(50_000)).unwrap(), json!(4_096));
         assert_eq!(clamp_chat_option("temperature", &json!(9.0)).unwrap(), json!(2.0));

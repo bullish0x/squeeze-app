@@ -533,3 +533,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2.5px solid v
 .activity-filter { display: flex; align-items: center; gap: .6rem; margin: .4rem 0; }
 #impact { margin-top: 1rem; }
 #impact p { margin: .35rem 0; }
+
+#tiers progress { width: 100%; accent-color: var(--orange); height: .55rem; }
+#receipt { font-weight: 700; }
+#join-archive-match { accent-color: var(--orange); }

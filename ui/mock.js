@@ -30,14 +30,22 @@
       { name: "upscale", label: "Upscaling", possible: true, hub_open: true, model: "Real-ESRGAN x4plus", ready: false, missing: 45474481, total: 45474481, program: "upscaler" },
       { name: "3d", label: "3D models", why: "Coming later" },
     ],
-    version: "0.5.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
+    version: "0.6.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
     test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: q.get("theme") || "" },
   };
   if (q.has("timings")) state.timings = [{kind: "http.check", samples: 11, median_ms: 326}, {kind: "ollama.chat", samples: 6, median_ms: 23580}];
+  if (q.has("credit")) {
+    state.me.points = 36;
+    state.me.quality = { accepted: 12, pending: 1, returned: 2 };
+    state.me.archive = { done: 6820, total: 9125 };
+    state.last_receipt = "Job submitted for review · 0 oranges credited · up to 3 oranges if accepted";
+    state.events.unshift(ev(20, "Job submitted for review · 0 oranges credited · up to 3 oranges if accepted · 5 s"));
+  }
+  if (q.has("first")) { state.me.jobs_done = 0; state.me.points = 0; state.session_done = 0; }
   if (q.has("impact")) state.me.impact = { jobs: 24, seconds: 3960, leads: 3, findings: 1, week_jobs: 10, week_seconds: 1260, week_leads: 2, week_findings: 1, by_type: [{ type: "links", jobs: 24 }] };
   if (q.has("metal")) Object.assign(state, { gpu: "Apple M4 · 24 GiB", vram_mb: 24576, backend: "metal", tier: 3 });
   state.hub_health = "Connected";
-  if (q.has("update")) state.update = { version: "0.5.1", url: "https://github.com/bullish0x/squeeze-app/releases/latest", notes: "More reliable result delivery", how: "Open the release page for the Windows installer." };
+  if (q.has("update")) state.update = { version: "0.6.1", url: "https://github.com/bullish0x/squeeze-app/releases/latest", notes: "More reliable result delivery", how: "Open the release page for the Windows installer." };
   if (state.state === "join") { state.configured = false; state.config = null; state.me = null; state.events = []; }
   if (state.state === "in line") state.line = [3, 24];
   if (state.state === "stopped") state.failed = "Ollama didn't answer on this computer. Start it again, or see Help.";

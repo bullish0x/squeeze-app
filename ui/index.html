@@ -115,6 +115,7 @@
         <div class="stage-words" id="words-main">
           <h1 class="headline" id="headline">Ready</h1>
           <p class="detail" id="detail"></p>
+          <p class="detail" id="receipt" role="status" hidden></p>
           <div class="meter" id="meter" hidden><div class="meter-fill" id="meter-fill"></div></div>
         </div>
 
@@ -135,8 +136,8 @@
         <!-- Main: the counter -->
         <div class="counter" id="counter">
           <div class="tallies">
-            <div class="tally"><span class="num" id="t-session">0</span><span class="lbl">this session</span></div>
-            <div class="tally"><span class="num" id="t-all">–</span><span class="lbl">all time</span></div>
+            <div class="tally"><span class="num" id="t-session">0</span><span class="lbl">jobs this session</span></div>
+            <div class="tally"><span class="num" id="t-all">–</span><span class="lbl" id="t-all-label">jobs all time</span></div>
             <div class="tally"><span class="num" id="t-hours">–</span><span class="lbl">hours given</span></div>
           </div>
           <button class="go" id="btn-go" type="button"><svg><use href="#i-play"/></svg><span id="go-label">Start squeezing</span></button>
@@ -149,6 +150,7 @@
             <input id="code" class="code" type="text" placeholder="SQZ-…" spellcheck="false" maxlength="40" aria-describedby="join-hint">
             <button class="go" id="btn-join" type="submit" disabled><svg><use href="#i-play"/></svg><span>Join the Squeeze</span></button>
           </div>
+          <label class="join-hint"><input type="checkbox" id="join-archive-match"> Help compare archive fingerprints on this CPU</label>
           <div class="join-hint" id="join-hint">No code yet? <a href="https://gpu.tanggang.life/#join" data-open>Grab one at gpu.tanggang.life</a></div>
           <div class="join-error" id="join-error" role="alert"></div>
         </form>
@@ -173,7 +175,7 @@
       <div class="card tiers" id="tiers"><p class="muted">Checking which tier this computer is…</p></div>
       <section id="impact" hidden></section>
       <div class="rail-head activity-head">
-        <h2>Activity <button class="tip" type="button" aria-label="About activity"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="tip-text" role="tooltip">What this computer did, newest first. Filled dots are oranges. It never leaves this computer.</span></button></h2>
+        <h2>Activity <button class="tip" type="button" aria-label="About activity"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="tip-text" role="tooltip">What this computer did, newest first. Filled dots are submitted jobs. It never leaves this computer.</span></button></h2>
         <div class="pill" id="today"></div>
       </div>
       <label class="activity-filter muted">Show

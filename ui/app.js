@@ -170,8 +170,22 @@ function detailText() {
   if (S.exited) return "The Squeeze stopped unexpectedly. Start it again, or see Help.";
   if (st === "ready") return S.ready_note || "Press Start to add this computer's spare power to the pool. Nothing runs until you do.";
   if (S.progress) return `Downloading ${S.progress[1]}. This happens once.`;
-  if (st === "squeezing") return `Reading the archive on your GPU${S.tier != null ? `, ${TIERS[Math.min(S.tier, 4)]} tier` : ""}. Stop any time, or close this window.`;
-  if (st === "standing by") return "Ready and waiting. Oranges arrive when a jug has work for this computer.";
+  if (st === "squeezing") {
+    const current = {
+      "archive.match": "Comparing archive fingerprints on your CPU.",
+      "http.check": "Checking an archived link.",
+      "ollama.chat": "Running an archive model job.",
+      "member.image": "Running an image job.",
+      "member.upscale": "Running an upscale job.",
+    };
+    return `${current[S.current_kind] || "Working on an archive job."} Stop any time, or close this window.`;
+  }
+  if (st === "standing by") {
+    const c = S.config || {};
+    if (c.squeeze_archive && c.squeeze_archive_match && ["cpu", "both"].includes(c.mode)) return "Ready for CPU archive matching and other eligible jobs. It checks again automatically.";
+    if (c.squeeze_archive && ["cpu", "both"].includes(c.mode)) return "Waiting for eligible jobs. Enable CPU archive matching in Settings to help compare archive fingerprints.";
+    return "Ready and waiting for jobs that fit this computer.";
+  }
   if (st === "in line") {
     const [place, seats] = S.line || [1, 24];
     return `The alpha has ${seats} seats for now, and they're all squeezing. You're #${place} in line, and your seat opens on its own when someone steps away. More seats open in steps as results come in. Keep this window open.`;
@@ -214,7 +228,13 @@ function renderMain() {
 
   const me = S.me || {};
   $("#t-session").textContent = S.session_done || 0;
-  $("#t-all").textContent = me.jobs_done != null ? me.jobs_done : "–";
+  const hasCredit = Number.isFinite(me.points);
+  $("#t-all").textContent = hasCredit ? me.points : me.jobs_done ?? "–";
+  $("#t-all-label").textContent = hasCredit ? "oranges credited" : "jobs all time";
+  const feedback = $("#receipt");
+  const lastReceipt = S.last_receipt ? `Latest submission · ${S.last_receipt}` : "";
+  if (feedback.textContent !== lastReceipt) feedback.textContent = lastReceipt;
+  feedback.hidden = !S.last_receipt;
   $("#t-hours").textContent = hoursText(me.hours_given) ?? "–";
 
   const go = $("#btn-go");
@@ -226,20 +246,24 @@ function renderMain() {
 
   renderStanding(me);
   const impact = me.impact;
+  const quality = me.quality;
   const impactBox = $("#impact");
-  impactBox.hidden = !impact;
-  if (impact) {
+  impactBox.hidden = !impact && !quality;
+  if (impact || quality) {
     const counts = (prefix) => [
       ["jobs", "job"], ["seconds", "hour"], ["leads", "lead"], ["findings", "finding"],
     ].flatMap(([field, label]) => {
-      const value = impact[prefix + field];
+      const value = impact?.[prefix + field];
       if (!Number.isFinite(value)) return [];
       const count = field === "seconds" ? hoursText(value / 3600) : value;
       return [`${count} ${label}${Number(count) === 1 ? "" : "s"}`];
     }).join(" · ");
     const week = counts("week_"), total = counts("");
-    const types = Array.isArray(impact.by_type) ? impact.by_type.map(({type, jobs}) => `${jobs} ${String(type ?? "").replaceAll("_", " ")}`).join(" · ") : "";
-    impactBox.innerHTML = `<h2>Contribution</h2>${week ? `<p>Last 7 days · ${esc(week)}</p>` : ""}${total ? `<p>Since tracking began · ${esc(total)}</p>` : ""}${types ? `<p>${esc(types)}</p>` : ""}<p class="muted">Only newly tracked jobs count here. Findings count when your leads support a verified result.</p>`;
+    const types = Array.isArray(impact?.by_type) ? impact.by_type.map(({type, label, jobs}) => `${jobs} ${String(label || type || "").replaceAll("_", " ")}`).join(" · ") : "";
+    const review = ["accepted", "pending", "returned"].flatMap((field) =>
+      Number.isFinite(quality?.[field]) ? [`${quality[field]} ${field}`] : []).join(" · ");
+    const html = `<h2>Contribution</h2>${review ? `<p>Archive review · ${esc(review)}</p>` : ""}${week ? `<p>Last 7 days · ${esc(week)}</p>` : ""}${total ? `<p>Since tracking began · ${esc(total)}</p>` : ""}${types ? `<p>${esc(types)}</p>` : ""}${impact ? '<p class="muted">Tracks recent jobs separately from orange credit. Findings count when your leads support a verified result.</p>' : ""}`;
+    if (impactBox.innerHTML !== html) impactBox.innerHTML = html;
   }
 }
 
@@ -260,6 +284,10 @@ function renderStanding(me) {
   else if (next) text = `Squeeze ${plural(next.gap || 1)} to join this week's board`;
   else text = "Squeeze an orange to get on this week's board";
   html += `<span class="rank">${text}</span>`;
+  if (S.session_done === 0 && me.jobs_done === 0) {
+    const guidance = S.state === "ready" ? "Start to take your first archive job" : "Your first submitted job will appear here";
+    html += `<span class="rank">First session · ${guidance}</span>`;
+  }
   if (me.username == null) html += `<button class="nudge" type="button" data-go="settings">Pick a name for the leaderboard</button>`;
   if (box.innerHTML !== html) box.innerHTML = html;
 }
@@ -306,12 +334,22 @@ function renderRail() {
   let html = ladder && ladder.length && S.tier != null
     ? trackHtml(ladder, S.tier) + runsHtml(ladder, S.tier)
     : `<p class="muted">Checking which tier this computer is…</p>`;
+  const archive = S.me?.archive;
+  if (archive && Number.isSafeInteger(archive.done) && Number.isSafeInteger(archive.total) && archive.total > 0 && archive.done >= 0 && archive.done <= archive.total) {
+    const total = BigInt(archive.total);
+    const units = Math.min(99999, Number((BigInt(archive.done) * 100000n + total / 2n) / total));
+    const percent = archive.done === archive.total ? "100%" : archive.done > 0 && units === 0 ? "<0.001%" : `${(units / 1000).toFixed(3)}%`;
+    html += `<div class="runs"><h3>Archive progress</h3><p><strong>${esc(percent)}</strong> · ${archive.done.toLocaleString()} of ${archive.total.toLocaleString()} archive units verified</p>
+      <progress max="${archive.total}" value="${archive.done}" aria-label="Verified archive units"></progress></div>`;
+  } else if (archive === null) {
+    html += '<p class="muted">Archive progress is unavailable.</p>';
+  }
   if (S.hub_health) html += `<p class="muted">Hub · ${esc(S.hub_health)}</p>`;
   if (Array.isArray(S.gpu_usage)) {
     const [load, used, total] = S.gpu_usage;
     html += `<p class="muted">System-wide GPU use · ${load}% · ${(used / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} GiB VRAM</p>`;
   }
-  const timingLabels = { "http.check": "Link checks", "ollama.chat": "Archive model jobs", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
+  const timingLabels = { "archive.match": "CPU archive matching", "http.check": "Link checks", "ollama.chat": "Archive model jobs", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
   const timings = Array.isArray(S.timings) ? S.timings : [];
   if (timings.length) {
     html += `<div class="runs"><h3>Observed job times</h3>
@@ -326,21 +364,25 @@ function renderRail() {
 
 function dayOf(at) { return Math.floor((at + (S.utc_offset_min || 0) * 60) / 86400); }
 
+function completedEvent(event) {
+  return /^(Squeezed|Job accepted|Job submitted for review)/.test(event.text);
+}
+
 function renderActivity() {
   const ev = S.events || [];
   const sig = activityFilter + ":" + ev.length + ":" + (ev[0] ? ev[0].at + ev[0].text : "");
   const today = dayOf(S.now || Date.now() / 1000);
-  const todayOranges = ev.filter((e) => dayOf(e.at) === today && e.text.startsWith("Squeezed")).length;
+  const todayJobs = ev.filter((e) => dayOf(e.at) === today && completedEvent(e)).length;
   const pill = $("#today");
-  const pillHtml = todayOranges === 0 ? "No oranges yet today" : `<i></i>${plural(todayOranges)} today`;
+  const pillHtml = todayJobs === 0 ? "No jobs submitted today" : `<i></i>${todayJobs} ${todayJobs === 1 ? "job" : "jobs"} submitted today`;
   if (pill.innerHTML !== pillHtml) pill.innerHTML = pillHtml;
   if (sig === eventsSig) return;
   const prevTop = eventsSig ? eventsSig : null;
   eventsSig = sig;
   const box = $("#activity");
-  const filtered = ev.filter((e) => activityFilter === "all" || (e.text.startsWith("Squeezed") === (activityFilter === "completed")));
+  const filtered = ev.filter((e) => activityFilter === "all" || (completedEvent(e) === (activityFilter === "completed")));
   if (ev.length && !filtered.length) { box.innerHTML = `<p class="empty">No activity matches this filter.</p>`; return; }
-  if (!ev.length) { box.innerHTML = `<p class="empty">Nothing yet. Press Start and each orange shows up here.</p>`; return; }
+  if (!ev.length) { box.innerHTML = `<p class="empty">Nothing yet. Submitted jobs and their initial review status show up here.</p>`; return; }
   const known = new Set($$(".ev", box).map((e) => e.dataset.k));
   let html = "", last = null;
   for (const e of filtered) {
@@ -348,7 +390,7 @@ function renderActivity() {
     if (d !== last) { html += `<div class="day">${dayLabel(d, today)}</div>`; last = d; }
     const k = e.at + "|" + e.text;
     const fresh = prevTop && !known.has(k) ? " fresh" : "";
-    html += `<div class="ev${e.text.startsWith("Squeezed") ? " orange" : ""}${fresh}" data-k="${esc(k)}"><time>${esc(e.time)}</time><i></i><span>${esc(e.text)}</span></div>`;
+    html += `<div class="ev${completedEvent(e) ? " orange" : ""}${fresh}" data-k="${esc(k)}"><time>${esc(e.time)}</time><i></i><span>${esc(e.text)}</span></div>`;
   }
   box.innerHTML = html;
 }
@@ -356,7 +398,7 @@ function renderActivity() {
 // ---------- guide ----------
 const GUIDE = [
   ["Your computer joins the Gang's pool", "The Squeeze pools Tang Gang members' spare computers to squeeze big community projects, called jugs. The first jug is the Tang Gang Life Archive.", "What it is"],
-  ["Your graphics card sets your tier", "A card with more memory can take on bigger jobs. You get every job at your tier and the ones below it.", "Tiers and oranges"],
+  ["Your graphics card sets your tier", "A card with more memory can take on bigger jobs. You get every job at your tier and the ones below it.", "Tiers and jobs"],
   ["Activity is your computer's diary", "A running list of what this computer did, newest first. It stays on this computer.", "Activity"],
   ["Nothing starts until you press Start", "Opening the app never starts work. When you're ready, press Start and this is what happens.", "When you press Start"],
 ];
@@ -371,7 +413,7 @@ function guideBody(n) {
     point("lock", "Reaches out, never in", "It never reads your files."),
   ].join("")}</div>`;
   if (n === 0) return [
-    point("chip", "Small AI jobs, called oranges", "Each orange is one short job on a public archive source: reading an archived post, reading the text in a picture, or checking that a link still works. The result goes back to the archive."),
+    point("chip", "Small archive jobs", "This computer can check links, compare fingerprints, or help read archived posts and images. Oranges are credit awarded for the work."),
     point("lock", "Nobody can see into your computer", "The app only reaches out: to the Squeeze, to fetch work and hand in results, and to download Ollama and models. Nothing can reach in, and it never reads your files."),
     point("pause", "You decide when", `Nothing runs until you press Start. Stop any time, let it pause ${onWindows() ? "for games or " : ""}on battery, or just close the window.`),
     point("info", "Anonymous by default", "You squeeze without a name. If you like, pick a public name for the weekly leaderboard in Settings."),
@@ -386,13 +428,13 @@ function guideBody(n) {
       <div><span class="sw above"></span>Tiers that need a card with more memory</div></div></div>
       <h3 class="h3">Oranges</h3>
       <div class="minis"><div class="mini"><b>${(S && S.session_done) || 0}</b><span>this session</span></div><div class="mini"><b>${esc(all)}</b><span>all time</span></div><div class="mini"><b>${esc(hours)}</b><span>hours given</span></div></div>
-      <p class="muted" style="margin:0">The main screen counts the oranges this computer squeezed and the hours it gave. Every orange also counts toward this week's leaderboard. Under What it runs, Live means the archive needs that job now, and Stands by means it's ready for when it does.</p>`;
+      <p class="muted" style="margin:0">The main screen shows submitted jobs this session and the time you gave. Jobs count separately from oranges credited on the leaderboard. Some results are reviewed before earning credit. Under What it runs, Live means the archive needs that job now, and Stands by means it's ready for when it does.</p>`;
   }
   if (n === 2) {
     const sample = [["14:36", "Squeezed an orange in 41 seconds"], ["14:35", "Squeezed an orange in 38 seconds"],
-      ["14:20", "No oranges waiting for this computer. It checks again on its own."], ["14:12", "Downloading the archive's model, one time"], ["14:10", "Joined the Squeeze"]];
+      ["14:20", "No jobs waiting for this computer. It checks again on its own."], ["14:12", "Downloading the archive's model, one time"], ["14:10", "Joined the Squeeze"]];
     return `<div class="card activity"><div class="day">Today</div>${sample.map(([t, x]) => `<div class="ev${x.startsWith("Squeezed") ? " orange" : ""}"><time>${t}</time><i></i><span>${x}</span></div>`).join("")}</div>
-      ${point("dots", "Filled dots are oranges", "Each one is a job this computer finished and handed back. Hollow dots are everything else: waiting for work, pauses, one-time downloads.")}
+      ${point("dots", "Filled dots are submitted jobs", "Each one is a job this computer finished and handed back, including jobs still in review. Hollow dots are everything else: waiting for work, pauses, one-time downloads.")}
       ${point("lock", "What happened, never what was inside", "Activity says when work ran and how long it took. It doesn't show the jobs themselves, and nothing here leaves this computer.")}
       ${point("sliders", "Yours to keep or clear", "Keep it for 1 to 90 days, or clear it now, under Settings.")}`;
   }
@@ -495,7 +537,7 @@ function buildSettings() {
       ${row("Wake when archive work arrives", "Check sooner when the Ask connection carries a work hint.", sw("work_notifications", c.work_notifications))}
       ${row("Idle minutes", "How long with no input before idle start or pause.", `<select class="field" id="s-idle-min" aria-label="Idle minutes">${[5, 10, 15, 30, 60].map((m) => `<option value="${m}"${c.idle_minutes === m ? " selected" : ""}>${m} min</option>`).join("")}</select>`)}
       ${row("Squeeze hours", "Local time, e.g. 22-8. Blank means any time.", `<input class="field mono" id="s-hours" placeholder="22-8" spellcheck="false" value="${esc(c.hours || "")}">`)}
-      ${row("Oranges per hour", "Completed jobs in the past 60 minutes. 0 means no limit", `<input class="field mono" id="s-max-hour" type="number" min="0" max="500" step="1" value="${c.max_jobs_per_hour || 0}" aria-label="Most oranges per hour">`)}
+      ${row("Jobs per hour", "Completed jobs in the past 60 minutes. 0 means no limit", `<input class="field mono" id="s-max-hour" type="number" min="0" max="500" step="1" value="${c.max_jobs_per_hour || 0}" aria-label="Most jobs per hour">`)}
       ${row("Pause on battery", "Picks up again when you plug in", sw("pause_on_battery", c.pause_on_battery))}
       ${onWindows() ? row("Pause for games", "And other full-screen apps", sw("pause_for_games", c.pause_for_games)) : ""}
     </div>
@@ -585,11 +627,12 @@ function renderSqueeze() {
   const el = $("#s-squeeze"); const c = cfg();
   if (!el || !c) return;
   const member = (S && S.member) || [];
-  const sig = JSON.stringify([member, c.squeeze_archive, c.squeeze_images, c.squeeze_upscale, confirmKind]);
+  const sig = JSON.stringify([member, c.squeeze_archive, c.squeeze_archive_match, c.mode, c.squeeze_images, c.squeeze_upscale, confirmKind]);
   if (sig === squeezeSig) return;
   squeezeSig = sig;
   const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset : null;
   el.innerHTML = row("Archive", "Reading and checking for the Tang Gang Life Archive", sw("squeeze_archive", c.squeeze_archive !== false))
+    + `<label class="row"><div><div class="t">CPU archive matching</div><div class="h">Compare archive fingerprints without Ollama in CPU or Both mode when Archive is enabled.</div></div><span class="switch"><input type="checkbox" aria-label="CPU archive matching" data-key="squeeze_archive_match"${c.squeeze_archive_match ? " checked" : ""}><span></span></span></label>`
     + member.map((k) => kindRow(k, c)).join("");
   // Keep the keyboard where it was across redraws.
   if (focused) {
@@ -835,7 +878,7 @@ $("#join").addEventListener("submit", (e) => {
   e.preventDefault();
   const code = $("#code").value.trim();
   if (code.length < 6) return;
-  send("join", { code });
+  send("join", { code, archive_matching: $("#join-archive-match").checked });
 });
 
 document.addEventListener("keydown", (e) => {
