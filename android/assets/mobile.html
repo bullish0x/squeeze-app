@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Squeeze</title>
+<link rel="stylesheet" href="mobile.css">
+<script defer src="mobile.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
+<symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h13M13 6.5 18.5 12 13 17.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></g><g fill="currentColor"><circle cx="15" cy="7" r="2.6"/><circle cx="8.5" cy="12" r="2.6"/><circle cx="13.5" cy="17" r="2.6"/></g></symbol>
+<symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 3.5v3M14 3.5v3M10 17.5v3M14 17.5v3M3.5 10h3M3.5 14h3M17.5 10h3M17.5 14h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12l2 2M4 20l2-2M18 6l2-2"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></symbol>
+<symbol id="i-cup" viewBox="0 0 24 24"><path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2v2a5 5 0 0 0 5 5m11-7h4v2a5 5 0 0 1-5 5M12 15v5m-5 1h10"/></symbol>
+</svg>
+<header><div class="bar">
+<button id="back" class="icon" aria-label="Back to overview" hidden><svg aria-hidden="true"><use href="#i-back"/></svg></button>
+<div class="brand"><span aria-hidden="true"><svg id="mark" viewBox="0 0 80 80"><g transform="translate(40 40)"><g class="m-pop" id="m-pop"><g transform="translate(-30.4 -32.3) scale(.95)"><path d="M32 1.5C32 1.5 9.5 23 9.5 40.5A22.5 22.5 0 0 0 54.5 40.5C54.5 23 32 1.5 32 1.5Z" fill="#ff7d1c"/><path d="M34.34 43.05L48.95 43.05A17 17 0 0 1 41.64 55.70Z" fill="#fff"/><path class="m-lit" d="M32.00 44.40L39.30 57.05A17 17 0 0 1 24.70 57.05Z" fill="#ffc93c"/><path d="M29.66 43.05L22.36 55.70A17 17 0 0 1 15.05 43.05Z" fill="#fff"/></g></g></g></svg></span><div>The Squeeze<small id="hub">Checking Hub</small></div></div>
+<button id="board" class="icon" aria-label="Weekly leaderboard" hidden><svg aria-hidden="true"><use href="#i-cup"/></svg></button>
+<button id="theme" class="icon" aria-label="Switch theme"><svg aria-hidden="true"><use href="#i-sun"/></svg></button>
+<button id="settings" class="icon" aria-label="Settings" hidden><svg aria-hidden="true"><use href="#i-sliders"/></svg></button>
+</div></header>
+<main>
+<section id="hero">
+<div class="press"><svg class="scene" id="scene" viewBox="0 0 450 280" aria-hidden="true">
+<defs><g id="spark" fill="#fff9da"><path d="M0-18Q2-2 14 0Q2 2 0 18Q-2 2-14 0Q-2-2 0-18"/></g><path id="seg" d="M5-6L8-46Q8-55 16-52Q32-47 42-34Q46-29 40-25L9-4Q5-2 5-6" fill="#ff8420"/></defs>
+<circle cx="223" cy="140" r="136" fill="#ff9123" opacity=".09"/><circle cx="223" cy="140" r="117" fill="none" stroke="#ffad55" stroke-dasharray="1 6"/>
+<path d="M57 55V31H81 M353 31H377V55 M57 223V247H81 M353 247H377V223" fill="none" stroke="#ff9740" stroke-width="2"/>
+<ellipse cx="226" cy="243" rx="128" ry="10" fill="#3c1a0b" opacity=".42"/><use href="#spark" x="100" y="68"/><use href="#spark" x="385" y="117"/><use href="#spark" transform="translate(55 176) scale(.6)"/>
+<g stroke="#242217" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
+<g class="cup"><g transform="translate(300 78) rotate(9)"><path d="M0 0l18-50 48-8" fill="none" stroke-width="17"/><path d="M0 0l18-50 48-8" fill="none" stroke="#fffbef" stroke-width="9"/><path d="M6-18l9-1M12-36l9-1M30-47l-4-8M49-50l-4-8" stroke="#ff6743"/></g>
+<path d="M210 75H359L340 225Q338 242 322 242H247Q230 242 228 225Z" fill="#fff8e1"/>
+<path d="M222 109Q255 99 285 109T347 109L331 220Q330 231 318 231H250Q239 231 238 220Z" stroke="none" fill="#ffab00"/>
+<path d="M314 117L301 208Q297 220 280 221H318Q330 221 331 210L345 110Z" fill="#ff870e" stroke="none"/>
+<rect x="204" y="67" width="161" height="16" rx="8" fill="#fffdf2"/>
+<path d="M233 95l6 48" stroke="#fff" stroke-width="7"/>
+<path d="M252 149q6-14 14 0M303 149q6-14 14 0" fill="none"/><path d="M272 160h25q-2 17-13 17t-12-17" fill="#28251b"/><path d="M278 172q7-6 13 0q-7 8-13 0" fill="#ff9572" stroke="none"/>
+</g><g class="citrus"><g transform="translate(168 175) rotate(-11)">
+<path d="M3-61Q-6-121-52-118Q-41-67 3-61Z" fill="#3a9764"/><path d="M3-61Q18-114 62-94Q47-60 3-61Z" fill="#65bc54"/>
+<circle r="72" fill="#ff7613"/><circle r="60" fill="#fff5ce" stroke="none"/>
+<g stroke="none"><use href="#seg"/><use href="#seg" transform="rotate(45)"/><use href="#seg" transform="rotate(90)"/><use href="#seg" transform="rotate(135)"/><use href="#seg" transform="rotate(180)"/><use href="#seg" transform="rotate(225)"/><use href="#seg" transform="rotate(270)"/><use href="#seg" transform="rotate(315)"/></g>
+<path d="M-48-19H-6Q-7 10-26 10T-48-19M48-19H6Q7 10 26 10T48-19" fill="#242217"/><path d="M-15-14H15M-57-18h9M57-18h-9"/><path d="M-35-4l9-9M17-4l9-9" stroke="#fff7cc"/><path d="M-12 18Q0 33 13 18" fill="none"/>
+</g><path d="M83 118l-15-10M95 103L86 84M76 137l-18-1" fill="none"/>
+</g></g></svg><span class="scan"></span>
+<span id="pop" aria-hidden="true"><svg viewBox="0 0 20 20"><path fill="#ff7d1c" d="M10 1Q3 9 3 13a7 7 0 0 0 14 0Q17 9 10 1"/></svg>Submitted</span></div>
+<div class="eyebrow" id="state">Welcome</div>
+<h1 id="title">GM,<br>juicer.</h1>
+<div id="engine">Archive matching</div>
+<div id="session-mode" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0"/></svg><span id="session-label"></span></div>
+<div id="controls" hidden>
+<button id="start" class="primary"><svg aria-hidden="true"><use href="#i-play"/></svg>Start juicing</button>
+<button id="stop" class="primary" hidden><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop juicing</button>
+<time id="timer" aria-label="Time left">05:00</time>
+<label class="picker"><select id="mode" aria-label="Processing mode"><option value="auto">Auto</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
+</div>
+</section>
+<div class="row" id="mini" hidden><span>Session · <time id="remaining"></time></span><button id="stop-mini" class="primary"><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop juicing</button></div>
+<div id="notice"><span id="status" role="status"></span><span id="test" hidden>Test Hub</span></div>
+<section id="welcome">
+<h2>Join this phone</h2>
+<p>Match public archive excerpts in five-minute sessions. You choose when to start.</p>
+<label for="code">One-time join code</label>
+<input id="code" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="Enter your code">
+<button class="primary wide" id="join">Join the Squeeze <svg aria-hidden="true"><use href="#i-next"/></svg></button>
+<button class="link" id="get-code">Get a join code ↗</button>
+</section>
+<section id="contribution" hidden>
+<div class="row"><h2>Your contribution</h2><button class="refresh" id="refresh" aria-label="Refresh account"><svg aria-hidden="true"><use href="#i-again"/></svg></button></div>
+<div class="row totals"><div class="score"><strong id="points"></strong> points</div><span id="identity"></span></div>
+<div class="stats">
+<div><b id="jobs"></b>Jobs done</div>
+<div><b id="submitted"></b>This session</div>
+<div><b id="rank"></b>This week</div>
+</div>
+<div class="row archive"><b>Archive progress</b><strong id="progress"></strong></div>
+<progress id="meter" aria-label="Archive progress"></progress>
+<span id="count"></span>
+</section>
+<section id="recent" hidden>
+<div class="row"><h2 id="history-heading">Recent contributions</h2><button id="history" class="link">View all <svg aria-hidden="true"><use href="#i-next"/></svg></button></div>
+<div class="row" id="filters" hidden><select id="filter" aria-label="Review status"><option value="all">All statuses</option><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="returned">Returned</option><option value="failed">Failed</option></select><button id="refresh-history" class="refresh" aria-label="Refresh history"><svg aria-hidden="true"><use href="#i-again"/></svg></button></div>
+<div id="entries"></div>
+<small>Points update after archive review.</small>
+</section>
+<section id="breakdown" hidden><h2>Archive work by type</h2><div id="lanes"></div></section>
+<section id="weekly" hidden>
+<div class="row"><h2>Weekly leaderboard</h2><button class="refresh" id="refresh-board" aria-label="Refresh leaderboard"><svg aria-hidden="true"><use href="#i-again"/></svg></button></div>
+<p>Accepted points since Monday, UTC.</p>
+<div id="my-score" class="row"></div><div id="standings"></div>
+</section>
+<section id="preferences" hidden>
+<h2>Settings</h2>
+<div class="background-pref">
+<label class="row" for="background"><b>Background sessions</b>
+<input type="checkbox" role="switch" id="background" aria-describedby="background-help"></label>
+<p id="background-help">Keep matching when you leave the app. Allow notifications so you can tap Stop at any time.</p>
+<small id="background-note"></small>
+</div>
+<label for="name">Public leaderboard name</label>
+<div class="row"><input id="name" placeholder="Optional" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false"><button id="save-name" class="primary">Save</button></div>
+<p>Save an empty name to use just your juicer tag.</p>
+<h3>Processing</h3>
+<p>Auto uses CPU for short matches. GPU uses WebGPU with CPU fallback. Credit is the same for accepted matches.</p>
+<h3>Battery &amp; temperature</h3>
+<p>Work stops with Battery Saver, moderate heat, a 38 °C battery or 20% charge when unplugged.</p>
+<button id="forget" class="link">Forget this phone</button>
+</section>
+<footer><div id="battery"></div><small id="session-help"></small></footer>
+</main>
+</body></html>
