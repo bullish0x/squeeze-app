@@ -1835,6 +1835,7 @@ fn main() {
     DOUBLE_CLICK.store(args.is_empty() && !engine(), Ordering::Relaxed);
     let command = args.first().map(String::as_str).unwrap_or("start");
     match command {
+        "--version" | "-V" | "version" => println!("The Squeeze {}", env!("CARGO_PKG_VERSION")),
         // Double-click: set up if needed, get Ollama and the model ready, then squeeze.
         "start" => {
             let config = load_config().unwrap_or_else(|| setup(&args));
