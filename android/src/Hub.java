@@ -89,23 +89,61 @@ public final class Hub {
         return value;
     }
 
+    public boolean pendingRestore() { return prefs.getBoolean("restoring", false); }
+
+    public String issueRecovery() throws Exception {
+        String code = request("/v1/recovery/issue",new JSONObject(),null,true).getString("code");
+        if (!code.matches("SQZR-[0-9A-F]{32}")) throw new IOException("Unexpected recovery code.");
+        return code;
+    }
+
+    // Persist the new credential before redemption. Never save the single-use code.
+    public void restore(String code) throws Exception {
+        boolean retry = joined() && pendingRestore();
+        if (joined() && !retry) throw new IOException("Already joined.");
+        if (!code.matches("SQZR-[0-9A-F]{32}")) throw new IOException("Check the recovery code.");
+        String secret;
+        if (retry) {
+            try { me(); return; }
+            catch (ApiError e) { if (e.status != 401) throw e; }
+            secret = token();
+        } else {
+            byte[] random = new byte[32];
+            new java.security.SecureRandom().nextBytes(random);
+            secret = Base64.encodeToString(random, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
+            save(secret,true);
+        }
+        try {
+            JSONObject result = request("/v1/recovery/restore",new JSONObject().put("mode","browser")
+                    .put("hardware",new JSONObject()).put("code",code).put("new_token",secret),null,false);
+            if (!secret.equals(result.optString("token"))) throw new IOException("Unconfirmed transfer.");
+            prefs.edit().remove("restoring").apply();
+        } catch (ApiError e) {
+            if (!retry && e.status >= 400 && e.status < 500 && e.status != 408) forget();
+            throw e;
+        }
+    }
+
     public JSONObject join(String code) throws Exception {
         if (joined()) throw new IOException("Already joined.");
         String invite = id(code.trim());
         if (invite.length() > 64) throw new IOException("Check the join code.");
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key(true));
-        cipher.updateAAD(origin.getBytes(StandardCharsets.UTF_8));
         JSONObject registration = request("/v1/register", new JSONObject()
                 .put("mode","browser").put("hardware",new JSONObject()).put("name","").put("invite",invite),
                 null, false);
-        String secret = id(registration.getString("token"));
-        byte[] ciphertext = cipher.doFinal(secret.getBytes(StandardCharsets.UTF_8));
-        if (!prefs.edit().putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
-                .putString("token", Base64.encodeToString(ciphertext, Base64.NO_WRAP)).commit())
-            throw new IOException("Could not save membership.");
+        save(id(registration.getString("token")),false);
         registration.remove("token");
         return registration;
+    }
+
+    private void save(String secret, boolean pending) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key(true));
+        cipher.updateAAD(origin.getBytes(StandardCharsets.UTF_8));
+        byte[] ciphertext = cipher.doFinal(secret.getBytes(StandardCharsets.UTF_8));
+        if (!prefs.edit().putBoolean("restoring",pending).putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
+                .putString("token", Base64.encodeToString(ciphertext, Base64.NO_WRAP)).commit())
+            throw new IOException("Could not save membership.");
     }
 
     public JSONObject next() throws Exception {
@@ -136,7 +174,11 @@ public final class Hub {
         return request("/v1/browser/status", null, null, false).getBoolean("open");
     }
 
-    public JSONObject me() throws Exception { return request("/v1/me", null, null, true); }
+    public JSONObject me() throws Exception {
+        JSONObject profile = request("/v1/me", null, null, true);
+        if (pendingRestore()) prefs.edit().remove("restoring").apply();
+        return profile;
+    }
     public JSONObject setName(String name) throws Exception {
         return request("/v1/me/name", new JSONObject().put("username",name.trim()), null, true);
     }

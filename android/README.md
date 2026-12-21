@@ -11,6 +11,14 @@ Private test build for Android 10 and newer. It uses the desktop artwork and typ
 
 The private HTTPS build uses the **live** Hub. Its contributions count. Use the isolated test build for development and score testing.
 
+## Move a juicer
+
+Recovery requires a Hub with recovery enabled. On a signed-in installation, stop work and choose **Settings → Juicer recovery → Create recovery code**. Save the code away from this phone. Generating a replacement invalidates the previous code.
+
+On an unjoined installation, choose **Restore with recovery code**. The previous installation loses access. The tag, public name, credit and history stay with the same juicer. Start a new session only after checking the new device settings. Create a fresh recovery code after the move. If the connection drops, refresh on the receiving installation and retry there with the same code.
+
+An invite starts a separate juicer. Never remove an existing installation’s only key without first saving a recovery code. There is no recovery by public name or tag.
+
 ## Build locally
 
 Use Python 3, a JDK with Java 11 compilation support, Android SDK platform 36.1 and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME` to the installed tools. From the app repository root run

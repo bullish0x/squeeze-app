@@ -63,6 +63,7 @@
 </section>
 <div class="row" id="mini" hidden><span>Session · <time id="remaining"></time></span><button id="stop-mini" class="primary"><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop juicing</button></div>
 <div id="notice"><span id="status" role="status"></span><span id="test" hidden>Test Hub</span></div>
+<button class="link" id="retry-restore" hidden>Retry restore</button>
 <section id="welcome">
 <h2>Join this phone</h2>
 <p>Match public archive excerpts in five-minute sessions. You choose when to start.</p>
@@ -70,6 +71,9 @@
 <input id="code" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="Enter your code">
 <button class="primary wide" id="join">Join the Squeeze <svg aria-hidden="true"><use href="#i-next"/></svg></button>
 <button class="link" id="get-code">Get a join code ↗</button>
+<h3>Already contributed?</h3>
+<p>Keep your points, public name and history. Joining with a new invite starts at zero.</p>
+<button class="link" id="restore">Restore with recovery code</button>
 </section>
 <section id="contribution" hidden>
 <div class="row"><h2>Your contribution</h2><button class="refresh" id="refresh" aria-label="Refresh account"><svg aria-hidden="true"><use href="#i-again"/></svg></button></div>
@@ -107,6 +111,9 @@
 <label for="name">Public leaderboard name</label>
 <div class="row"><input id="name" placeholder="Optional" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-help"><button id="save-name" class="primary">Save</button></div>
 <p id="name-help"></p>
+<h3>Juicer recovery</h3>
+<p id="recovery-note"></p>
+<button class="link" id="issue">Create recovery code</button>
 <h3>Processing</h3>
 <p>Auto uses CPU for short matches. GPU uses WebGPU with CPU fallback. Credit is the same for accepted matches.</p>
 <h3>Battery &amp; temperature</h3>

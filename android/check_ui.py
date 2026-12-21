@@ -40,6 +40,11 @@ with sync_playwright() as pw:
             state["light"] = light
             render(joined=False, me=None)
             assert el("session-help").is_hidden()
+            el("restore").click()
+            assert page.evaluate("window.lastCommand")==dict(cmd="restore")
+            render(restoring=True,me=None)
+            assert el("retry-restore").is_visible() and el("start").is_disabled()
+            render(joined=False,me=None)
             fits()
             render(running=True, remaining="03:42")
             page.evaluate("document.fonts.ready")
@@ -69,6 +74,9 @@ with sync_playwright() as pw:
             assert el("save-name").is_disabled() and el("name").is_disabled()
             render()
             assert el("name").input_value()==profile["username"]
+            assert el("issue").is_enabled()
+            render(me=dict(profile,recovery_ready=True))
+            assert "Replace" in el("issue").inner_text()
             assert el("save-name").is_disabled()
             el("name").fill("Testing")
             render()
@@ -82,6 +90,7 @@ with sync_playwright() as pw:
             fits()
             render(running=True)
             assert el("background").is_disabled()
+            assert el("issue").is_disabled()
             if len(sys.argv)>1 and width==360 and not light:
                 render(me=dict(profile,username=None), status="Background sessions enabled.")
                 el("name").fill("")

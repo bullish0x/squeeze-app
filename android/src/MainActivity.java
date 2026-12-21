@@ -272,7 +272,7 @@ public final class MainActivity extends Activity {
     }
 
     private void start() {
-        if (!foreground || !joined || running || busy) return;
+        if (!foreground || !joined || running || busy || hub.pendingRestore()) return;
         if (unsafe() != null) { render(); return; }
         if (nextAllowed > SystemClock.elapsedRealtime()) { say("The Hub requested a short break. Try again later."); return; }
         generation++;
@@ -479,7 +479,8 @@ public final class MainActivity extends Activity {
                     nextAllowed = SystemClock.elapsedRealtime() + ((Hub.ApiError)e).retryAfter * 1000L;
                     if (!destroyed && joined) {
                         connected = e instanceof Hub.ApiError;
-                        say(e instanceof Hub.ApiError ? e.getMessage() : "Couldn’t refresh. Showing the last available figures.");
+                        say(hub.pendingRestore() ? "Restore not confirmed. Refresh or retry with the same code."
+                            : e instanceof Hub.ApiError ? e.getMessage() : "Couldn’t refresh. Showing the last available figures.");
                     } });
             } finally {
                 main.post(() -> {
@@ -495,17 +496,78 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void restoreDialog() {
+        EditText field = new EditText(this);
+        field.setHint("SQZR-…");
+        field.setSingleLine();
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setSaveEnabled(false);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Restore this juicer")
+                .setMessage("Enter your single-use recovery code. Your points, name and history move here. The previous installation will lose access.")
+                .setView(field).setNegativeButton("Cancel", null)
+                .setPositiveButton("Restore", (d,i) -> account("restore",field.getText().toString().trim().toUpperCase(Locale.ROOT)))
+                .create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.setOnDismissListener(d -> field.setText(""));
+        dialog.show();
+    }
+
+    private void issueDialog() {
+        new AlertDialog.Builder(this).setTitle("Create a recovery code?")
+            .setMessage("This replaces any earlier code. Anyone with the new code can take over this juicer. Save it privately away from this phone.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Create code",(d,i)->{
+                if (!foreground || busy || running || !joined) return;
+                busy = true;
+                say("Creating recovery code…");
+                io.execute(() -> {
+                    try {
+                        String code = hub.issueRecovery();
+                        main.post(() -> {
+                            busy = false;
+                            if (destroyed) return;
+                            if (!foreground) { say("Create another recovery code to save it privately."); return; }
+                            TextView text = new TextView(this);
+                            text.setTypeface(android.graphics.Typeface.MONOSPACE);
+                            text.setTextSize(17);
+                            text.setPadding(52,24,52,24);
+                            text.setText(code);
+                            text.setTextIsSelectable(true);
+                            text.setSaveEnabled(false);
+                            AlertDialog result = new AlertDialog.Builder(this).setTitle("Save your recovery code")
+                                .setMessage("Shown once. Store in a password manager. Never share this code, including with support.")
+                                .setView(text).setPositiveButton("Done",null).create();
+                            result.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                            result.setOnDismissListener(x -> text.setText(""));
+                            result.show();
+                            say("Recovery code created.");
+                            refresh();
+                        });
+                    } catch (Exception e) {
+                        main.post(() -> {
+                            busy = false;
+                            if (!destroyed) say("No code received. Create a fresh code before removing this phone.");
+                        });
+                    }
+                });
+            }).show();
+    }
+
     private void account(String action, String value) {
         if (busy || running) return;
         if (action.equals("name") && !value.isEmpty() && !value.matches("[a-zA-Z0-9_]{3,20}")) {
             say("Use 3–20 letters, numbers or underscores."); return;
         }
+        if (action.equals("restore") && !value.matches("SQZR-[0-9A-F]{32}")) { say("Check the recovery code and try Restore again."); return; }
+        if (action.equals("join") && value.regionMatches(true,0,"SQZR-",0,5)) { say("Use Restore instead of Join for a recovery code."); return; }
         if (action.equals("join") && !value.matches("[a-zA-Z0-9_-]{1,64}")) { say("Check the one-time code."); return; }
         busy = true;
         say("Connecting…");
         io.execute(() -> {
             try {
                 if (action.equals("join")) hub.join(value);
+                else if (action.equals("restore")) hub.restore(value);
                 else if (action.equals("name")) hub.setName(value);
                 else hub.forget();
                 main.post(() -> {
@@ -522,7 +584,8 @@ public final class MainActivity extends Activity {
                         reviewUntil = rankingDue = nextAllowed = 0;
                         scheduleFollowup();
                     }
-                    status = action.equals("name") ? (value.isEmpty() ? "Public name removed." : "Leaderboard name saved.")
+                    status = action.equals("restore") ? "Juicer restored. Create a fresh recovery code in Settings."
+                        : action.equals("name") ? (value.isEmpty() ? "Public name removed." : "Leaderboard name saved.")
                         : joined ? "Ready when you are." : "Juicer removed from this phone.";
                     if (action.equals("name")) rankingDue = SystemClock.elapsedRealtime() + 36000;
                     render();
@@ -532,6 +595,15 @@ public final class MainActivity extends Activity {
                 main.post(() -> {
                     busy = false;
                     connected = e instanceof Hub.ApiError;
+                    if (!destroyed && action.equals("restore")) {
+                        joined = hub.joined();
+                        if (joined) {
+                            say("Checking your saved restore request…");
+                            refresh();
+                        } else say(e instanceof Hub.ApiError && ((Hub.ApiError)e).status == 429
+                            ? e.getMessage() : "Restore unsuccessful. Check your code and connection. A used code cannot be reused.");
+                        return;
+                    }
                     if (!destroyed) say(e instanceof Hub.ApiError ? e.getMessage() : "Connection failed. Check the Hub and try again.");
                 });
             }
@@ -602,6 +674,12 @@ public final class MainActivity extends Activity {
             case "join":
                 if (!joined && raw instanceof String) account(cmd,value);
                 break;
+            case "restore":
+                if ((!joined || hub.pendingRestore()) && !busy && !running) restoreDialog();
+                break;
+            case "issue":
+                if (joined && !busy && !running && me != null) issueDialog();
+                break;
             case "name":
                 if (joined && raw instanceof String) account(cmd,value);
                 break;
@@ -614,7 +692,7 @@ public final class MainActivity extends Activity {
             case "forget":
                 if (!joined || running || busy) break;
                 new AlertDialog.Builder(this).setTitle("Lose access to this juicer?")
-                    .setMessage("Removing this phone’s key may permanently lock you out. A new join code starts at zero. Your points, history and public name stay with the old juicer.")
+                    .setMessage("Save a recovery code before removing this key. Without it you may permanently lose access. A new join code starts at zero.")
                     .setNegativeButton("Keep juicer",null).setPositiveButton("Remove key",(d,i)->account("forget","")).show();
                 break;
             default: break;
@@ -638,7 +716,7 @@ public final class MainActivity extends Activity {
         return out;
     }
     private JSONObject profile() throws JSONException {
-        JSONObject out = fields(me,"username","tag","jobs_done","points","hours_given","streak","status");
+        JSONObject out = fields(me,"username","tag","jobs_done","points","hours_given","streak","status","recovery_ready");
         out.put("week",fields(me.optJSONObject("week"),"rank","oranges","of"));
         out.put("quality",fields(me.optJSONObject("quality"),"accepted","pending","returned"));
         out.put("history",rows(me,"history",20,"type","at","quality","points","leads","findings"));
@@ -666,6 +744,7 @@ public final class MainActivity extends Activity {
                 .put("connected",connected).put("online",connected).put("checking",checking)
                 .put("matchingOpen",matchingOpen == null ? JSONObject.NULL : matchingOpen)
                 .put("fetching",fetching)
+                .put("restoring",hub.pendingRestore())
                 .put("background",background).put("waiting",waiting)
                 .put("joined",joined).put("running",running).put("busy",busy).put("light",light)
                 .put("mode",mode).put("route",route).put("status",status)

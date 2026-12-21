@@ -144,7 +144,12 @@
     show("test", s.testing);
     show("mode", !running);
     for (const id of ["settings", "board"]) $(id).setAttribute("aria-pressed", String(page === id));
-    for (const id of ["join","forget","code"]) $(id).disabled = s.busy || running;
+    for (const id of ["join","forget","code","restore"]) $(id).disabled = s.busy || running;
+    $("issue").disabled = !me || s.busy || running;
+    text("issue", me?.recovery_ready ? "Replace recovery code" : "Create recovery code");
+    text("recovery-note", running ? "Stop this session to manage your code." :
+      me?.recovery_ready ? "A single-use code is active. Replace it if you lost your copy." :
+      "Save a single-use code before reinstalling or changing phones. It restores this juicer without an email address.");
     if (page === "settings") {
       if (!prev?.me || $("name").value === (prev.me.username || "")) $("name").value = me?.username || "";
       nameControls();
@@ -152,7 +157,9 @@
         ". Use 3–20 letters, numbers or underscores. Clear and save to show only your tag." :
         "Waiting for your Hub profile…");
     }
-    $("start").disabled = !!s.busy || s.safe === false;
+    $("start").disabled = !!s.busy || !!s.restoring || s.safe === false;
+    show("retry-restore", joined && s.restoring);
+    $("retry-restore").disabled = !!s.busy || !!s.fetching;
     $("mode").value = s.mode || "auto";
     text("timer", s.remaining || "05:00");
     text("remaining", s.remaining || "05:00");
@@ -231,6 +238,9 @@
   for (const id of ["settings","board","history"]) bind(id, () => navigate(page === id ? "home" : id));
   bind("theme", () => send("theme", !state.light));
   bind("join", () => send("join", $("code").value.trim()));
+  bind("restore", () => send("restore"));
+  bind("retry-restore", () => send("restore"));
+  bind("issue", () => send("issue"));
   bind("get-code", () => send("getCode"));
   $("name").oninput = nameControls;
   bind("save-name", () => send("name", $("name").value.trim()));
