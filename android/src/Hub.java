@@ -30,7 +30,7 @@ public final class Hub {
     public static final class ApiError extends IOException {
         public final int status, retryAfter;
         ApiError(int status, int retryAfter) {
-            super(status == 401 ? "Membership is no longer active." :
+            super(status == 401 ? "The Hub couldn’t verify your key. We kept it. Try Refresh again." :
                   status == 403 ? "Join code rejected or matching is closed." :
                   status == 409 ? "The lease or request is no longer valid." :
                   status == 429 ? "Too many requests. Wait before trying again." :

@@ -1725,6 +1725,13 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 }
 
 fn setup(args: &[String]) -> Config {
+    // Check before spending a one-time code, including when an existing file cannot be parsed.
+    match config_path().try_exists() {
+        Ok(false) => {}
+        Ok(true) if load_config().is_some() => fail("This computer is already joined. Use squeeze start. A new join code starts a separate juicer at zero."),
+        Ok(true) => fail("Existing juicer settings could not be read. Keep the file and check permissions or restore a backup. A new join code starts a separate juicer at zero."),
+        Err(_) => fail("Could not check your existing juicer settings. Check file permissions before joining."),
+    }
     let hw = detect_hardware();
     println!("GM, it's the Squeeze. Thanks for joining the Gang's pool. First jug: the Tang Gang Life Archive.\n");
     if hw.vram_mb > 0 {

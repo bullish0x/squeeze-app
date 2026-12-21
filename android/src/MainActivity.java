@@ -412,7 +412,7 @@ public final class MainActivity extends Activity {
             if (err.status == 409) { stop("Lease ended. Refresh to check your credit."); return; }
         }
         stop(e instanceof Hub.ApiError && ((Hub.ApiError)e).status == 401 ?
-            "This key has expired. Forget this phone in Settings and rejoin." :
+            "The Hub couldn’t verify your key. Keep this juicer and try Refresh again." :
             "Connection interrupted. Check the Hub and refresh.");
     }
 
@@ -613,9 +613,9 @@ public final class MainActivity extends Activity {
                 break;
             case "forget":
                 if (!joined || running || busy) break;
-                new AlertDialog.Builder(this).setTitle("Remove your juicer key?")
-                    .setMessage("You’ll need a new code to join again. Previous contributions stay on the Hub.")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->account("forget","")).show();
+                new AlertDialog.Builder(this).setTitle("Lose access to this juicer?")
+                    .setMessage("Removing this phone’s key may permanently lock you out. A new join code starts at zero. Your points, history and public name stay with the old juicer.")
+                    .setNegativeButton("Keep juicer",null).setPositiveButton("Remove key",(d,i)->account("forget","")).show();
                 break;
             default: break;
         }
