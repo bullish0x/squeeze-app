@@ -1,6 +1,6 @@
 [package]
 name = "tanggang-squeeze"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2021"
 description = "The Squeeze: the Tang Gang's pool of spare GPUs and CPUs"
 license = "Apache-2.0"
@@ -19,6 +19,7 @@ serde_json = "1"
 base64 = "0.22"
 # Member work: checking pinned downloads, and unpacking the two runner programs.
 sha2 = "0.10"
+getrandom = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 # The window: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux.

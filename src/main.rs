@@ -38,6 +38,8 @@ mod runner;
 mod update;
 mod rapid_ocr;
 
+mod recovery;
+
 pub(crate) const DEFAULT_HUB: &str = "https://gpu.tanggang.life";
 
 /// Set when the window runs this process as its engine: prompts are pre-approved in the window
@@ -1725,6 +1727,13 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 }
 
 fn setup(args: &[String]) -> Config {
+    // Check before spending a one-time code, including when an existing file cannot be parsed.
+    match config_path().try_exists() {
+        Ok(false) => {}
+        Ok(true) if load_config().is_some() => fail("This computer is already joined. Use squeeze start. A new join code starts a separate juicer at zero."),
+        Ok(true) => fail("Existing juicer settings could not be read. Keep the file and check permissions or restore a backup. A new join code starts a separate juicer at zero."),
+        Err(_) => fail("Could not check your existing juicer settings. Check file permissions before joining."),
+    }
     let hw = detect_hardware();
     println!("GM, it's the Squeeze. Thanks for joining the Gang's pool. First jug: the Tang Gang Life Archive.\n");
     if hw.vram_mb > 0 {
@@ -1740,6 +1749,9 @@ fn setup(args: &[String]) -> Config {
     let mut invite = flag(args, "--code").or_else(|| flag(args, "--invite")).unwrap_or_default();
     while invite.trim().is_empty() {
         invite = ask("Paste your join code from gpu.tanggang.life", "");
+    }
+    if invite.trim().to_ascii_uppercase().starts_with("SQZR-") {
+        fail("Use Restore existing juicer for a recovery code. Do not pass it as a command argument.");
     }
     let mut name = flag(args, "--name").unwrap_or_default();
     let mut archive_matching = args.iter().any(|arg| arg == "--archive-matching");
@@ -1823,11 +1835,33 @@ fn main() {
     DOUBLE_CLICK.store(args.is_empty() && !engine(), Ordering::Relaxed);
     let command = args.first().map(String::as_str).unwrap_or("start");
     match command {
+        "--version" | "-V" | "version" => println!("The Squeeze {}", env!("CARGO_PKG_VERSION")),
         // Double-click: set up if needed, get Ollama and the model ready, then squeeze.
         "start" => {
             let config = load_config().unwrap_or_else(|| setup(&args));
             println!("\nSqueezing for the archive. Leave this window open; close it to stop.\n");
             lend(config)
+        }
+        "recovery-code" => {
+            if engine() || !args.iter().any(|arg| arg == "--replace") {
+                fail("Run squeeze recovery-code --replace privately. Any previous recovery code expires.");
+            }
+            match recovery::issue() {
+                Ok(code) => println!("{code}"),
+                Err(err) => fail(err),
+            }
+        }
+        "restore" => {
+            use std::io::IsTerminal;
+            if engine() || std::io::stdin().is_terminal() || args.iter().skip(1).any(|arg|arg!="--archive-matching") {
+                fail("Supply the recovery code privately via redirected standard input or restore in the app.");
+            }
+            let mut input = String::new();
+            if std::io::stdin().read_line(&mut input).is_err() { fail("Could not read recovery code."); }
+            match recovery::restore(&input,args.iter().any(|arg|arg=="--archive-matching")) {
+                Ok(message) => println!("{message}"),
+                Err(err) => fail(err),
+            }
         }
         "setup" => {
             let config = setup(&args);
@@ -1952,7 +1986,7 @@ fn main() {
         }
         _ => {
             println!("squeeze            set up (first time), get ready, and start squeezing");
-            println!("squeeze setup | join | prepare | run | status | history [--json] | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
+            println!("squeeze setup | join | recovery-code --replace | restore | prepare | run | status | history [--json] | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
             println!("squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256 | rapid-ocr off");
             println!("squeeze add images | add upscaling | remove images | remove upscaling");
             println!("Settings file: {}", config_path().display());

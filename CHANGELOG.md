@@ -3,6 +3,14 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## 0.9.1
+
+- Install The Squeeze on Android 10 or newer. Match archive excerpts with CPU or WebGPU in five-minute sessions. Optional background sessions include a countdown notification and a Stop button.
+- Create a single-use recovery code in Settings before switching devices. Restore your tag, public name, points and history on a replacement computer, phone or browser.
+- Restoring signs out the old installation. The replacement starts paused and uses its own hardware for future work. Save a new code after each move.
+- Existing juicers can update in place. Keep your settings file. A new invite creates a separate juicer starting at zero.
+- Desktop setup protects existing settings. Run `squeeze --version` to check your installed version.
+
 ## 0.9.0
 
 - The new Blend dashboard shows the current job, session time, points and weekly rank in light and dark themes.

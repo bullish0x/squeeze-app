@@ -110,7 +110,7 @@
           </div>
           <label class="join-hint"><input type="checkbox" id="join-archive-match"> Help compare archive fingerprints on this CPU</label>
           <div class="join-hint" id="join-hint">No code yet? <a href="https://gpu.tanggang.life/#join" data-open>Grab one at gpu.tanggang.life</a></div>
-          <div class="join-error" id="join-error" role="alert"></div>
+          <button type="button" id="restore-open" class="btn">Restore existing juicer</button><div class="join-error" id="join-error" role="alert"></div>
         </form>
 
         <!-- Guide -->
@@ -224,6 +224,17 @@
   </main>
 </div>
 
+<dialog id="recovery" aria-labelledby="recovery-title">
+  <h2 id="recovery-title">Juicer recovery</h2>
+  <p id="recovery-help"></p>
+  <input class="field" id="recovery-input" type="password" placeholder="SQZR-…" maxlength="64" autocomplete="off" spellcheck="false" aria-label="Recovery code">
+  <output id="recovery-output" hidden></output>
+  <p id="recovery-note" role="status"></p>
+  <div class="line">
+    <button class="btn" id="recovery-close" type="button">Cancel</button>
+    <button class="btn hot" id="recovery-confirm" type="button">Restore</button>
+  </div>
+</dialog>
 <script src="app.js"></script>
 </body>
 </html>

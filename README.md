@@ -39,7 +39,7 @@ This repository is the desktop &amp; CLI app only: one Rust binary, `squeeze`, w
 
 ## Install
 
-1. Get a one-time join code at **[gpu.tanggang.life](https://gpu.tanggang.life)**.
+1. Existing users should update in place or restore with a recovery code on a replacement device. New juicers can get a one-time join code at **[gpu.tanggang.life](https://gpu.tanggang.life)**.
 2. Download the app from **[gpu.tanggang.life](https://gpu.tanggang.life)** or **[GitHub Releases](../../releases)**:
 
 | Platform | Download | Notes |
@@ -47,18 +47,27 @@ This repository is the desktop &amp; CLI app only: one Rust binary, `squeeze`, w
 | **Windows 10 / 11** | `squeeze-windows.exe` | First run: click **More info → Run anyway** (unsigned binary). |
 | **macOS 11+ (Universal)** | Terminal line on the site | `curl -fsSL https://gpu.tanggang.life/install.sh \| sh`. A browser zip is blocked by Gatekeeper. |
 | **Linux (x64 / arm64)** | `squeeze-linux-*` / `-cli` | Or run `curl -fsSL https://gpu.tanggang.life/install.sh \| sh` |
+| **Android 10+** | [squeeze-android.apk](https://gpu.tanggang.life/download/squeeze-android.apk) | [Phone setup and recovery](android/README.md) |
 
-The app uses [Ollama](https://ollama.com) to run AI models and offers to install it if missing. Nothing runs until you press **Start squeezing**, and closing the window stops work immediately.
+The desktop app uses [Ollama](https://ollama.com) to run AI models and offers to install it if missing. Nothing runs until you press **Start squeezing**, and closing the window stops work immediately.
+
+## Move a juicer to a replacement computer
+
+On a Hub with recovery enabled, new and existing juicers can open Settings → Juicer recovery → Create recovery code. Save the code privately in a password manager. Anyone with the code can take over that juicer. Generating another code replaces the previous one. Save it before losing the old installation.
+
+On the unjoined replacement, select **Restore existing juicer** and enter the code. Your original tag, points, public name and Hub contribution history follow you. Device settings and installed models stay local. Restore signs out the previous installation and consumes the code. Review your new settings and make a fresh code. If the network drops, retry on that same replacement computer.
+
+For a terminal, run `squeeze recovery-code --replace` privately. The code appears once on standard output. On the replacement, pipe the code from your password manager to `squeeze restore` on standard input. Never put it on the command line, in a log or in a screenshot. Add `--archive-matching` to opt into CPU matching. Use `squeeze resume` when ready.
 
 ## Verify Downloads
 
-Every release on the [Releases](../../releases) page is built by GitHub Actions from this repository via [`release.yml`](.github/workflows/release.yml). Members install from [gpu.tanggang.life](https://gpu.tanggang.life): Windows `squeeze-windows.exe` (unsigned; first run is **More info → Run anyway**), Mac and Linux `curl -fsSL https://gpu.tanggang.life/install.sh | sh`.
+GitHub Actions builds desktop downloads via [release.yml](.github/workflows/release.yml). Android releases are signed separately. Find both on the [Releases](../../releases) page or [gpu.tanggang.life](https://gpu.tanggang.life).
 
 1. **Compare the SHA-256 checksum** against the published sums once the hub lists them next to the Terminal line:
    - **Windows (PowerShell):** `Get-FileHash .\squeeze-windows.exe -Algorithm SHA256`
    - **macOS / Linux curl install:** `shasum -a 256 ~/.squeeze/squeeze` (Linux: `sha256sum ~/.squeeze/squeeze`)
    - **Linux file download:** `sha256sum squeeze-linux-x64`
-2. **Verify signed build provenance** with the [GitHub CLI](https://cli.github.com):
+2. **Verify desktop build provenance** with the [GitHub CLI](https://cli.github.com):
 
    ```sh
    gh attestation verify squeeze-windows.exe --repo bullish0x/squeeze-app

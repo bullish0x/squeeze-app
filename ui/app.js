@@ -624,6 +624,11 @@ function buildSettings() {
         <div class="msg" id="s-name-msg" role="status"></div>
       </div>
     </div>
+    <h2>Juicer recovery</h2>
+    <div class="card rows"><div class="row stack">
+      <div class="h">Keep your tag, points, public name and history when you move to a replacement device.</div>
+      <button class="btn" type="button" id="issue-open">Create recovery code</button>
+    </div></div>
     <h2>Ask answers and Ollama</h2>
     <div class="card rows">
       ${row("Answer Ask questions", askHint, sw("answer_ask", c.answer_ask))}
@@ -933,6 +938,8 @@ document.addEventListener("click", (e) => {
       send("check_update");
       break;
     case "s-clear": send("clear_activity"); break;
+    case "restore-open": recoveryDialog(true); break;
+    case "issue-open": recoveryDialog(false); break;
     case "s-name-save": send("name", { name: $("#s-name").value.trim() }); break;
   }
   const th = e.target.closest(".theme button");
@@ -942,11 +949,21 @@ document.addEventListener("click", (e) => {
 $("#join").addEventListener("submit", (e) => {
   e.preventDefault();
   const code = $("#code").value.trim();
+  if (/^SQZR-/i.test(code)) {
+    $("#code").value = "";
+    recoveryDialog(true);
+    $("#recovery-input").value = code;
+    return;
+  }
   if (code.length < 6) return;
   send("join", { code, archive_matching: $("#join-archive-match").checked });
 });
 
 document.addEventListener("keydown", (e) => {
+  if (recovery.open) {
+    if (e.target.id === "recovery-input" && e.key === "Enter") recoveryConfirm.click();
+    return;
+  }
   if (view === "guide" && !e.target.closest("input, select, textarea")) {
     if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); guideGo(step + 1); }
     else if (e.key === "ArrowLeft") { e.preventDefault(); guideGo(step - 1); }
@@ -954,6 +971,63 @@ document.addEventListener("keydown", (e) => {
   } else if (view === "settings" && e.key === "Escape") setView("main");
 });
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
+
+const recovery = $("#recovery");
+const recoveryConfirm = $("#recovery-confirm");
+const recoveryClose = $("#recovery-close");
+let recoveryTimer;
+function recoveryDialog(restore) {
+  const input = $("#recovery-input");
+  $("#recovery-title").textContent = restore ? "Restore your juicer" : "Create a recovery code";
+  $("#recovery-help").textContent = restore
+    ? "Enter your single-use recovery code. This moves your juicer here and signs out the previous installation. Review this computer’s settings before starting."
+    : "This replaces any previous code. Anyone with the code can take over your juicer. Store it privately in a password manager.";
+  input.hidden = !restore;
+  input.value = "";
+  $("#recovery-note").textContent = "";
+  recoveryClose.textContent = "Cancel";
+  recoveryConfirm.hidden = false;
+  recoveryConfirm.textContent = restore ? "Restore" : "Create code";
+  recoveryConfirm.onclick = () => {
+    const code = input.value.trim();
+    if (restore && !/^SQZR-[0-9A-F]{32}$/i.test(code)) {
+      $("#recovery-note").textContent = "Enter the full SQZR recovery code.";
+      return;
+    }
+    input.value = "";
+    recoveryClose.disabled = recoveryConfirm.disabled = true;
+    $("#recovery-note").textContent = "Contacting the Hub…";
+    send(restore ? "restore" : "issue_recovery", {code, archive_matching: $("#join-archive-match").checked});
+  };
+  recovery.showModal();
+}
+recovery.oncancel = event => { if (recoveryClose.disabled) event.preventDefault(); };
+recoveryClose.onclick = () => recovery.close();
+recovery.onclose = () => {
+  clearTimeout(recoveryTimer);
+  $("#recovery-input").value = "";
+  $("#recovery-output").textContent = "";
+  $("#recovery-output").hidden = true;
+};
+window.recoveryResult = ({ok,restore,message}) => {
+  recoveryClose.disabled = recoveryConfirm.disabled = false;
+  recoveryConfirm.hidden = ok;
+  recoveryClose.textContent = ok ? "Done" : "Cancel";
+  if (ok && !restore) {
+    $("#recovery-output").textContent = message;
+    $("#recovery-output").hidden = false;
+    $("#recovery-help").textContent = "Save this single-use code now. Never share it.";
+    $("#recovery-note").textContent = "This code will be hidden in two minutes.";
+    recoveryTimer = setTimeout(() => recovery.close(),120000);
+  } else {
+    $("#recovery-note").textContent = message;
+    if (ok) {
+      $("#recovery-input").hidden = true;
+      $("#recovery-title").textContent = "Juicer restored";
+      $("#recovery-help").textContent = "Your points, public name and history are still yours.";
+    }
+  }
+};
 
 // ---------- start ----------
 if (window.ipc && window.ipc.postMessage) send("ready");
