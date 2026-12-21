@@ -1,15 +1,15 @@
 # The Squeeze on Android
 
-Private test build for Android 10 and newer. It uses the desktop artwork and typefaces. The Android client speaks to the Hub directly. It does not require a PC, an installed model or a separate browser session.
+For Android 10 and newer. Open [the signed APK](https://gpu.tanggang.life/download/squeeze-android.apk) and allow installation from your browser or file manager if prompted. Turn that permission off again after installation. The Android client speaks to the Hub directly. It does not require a PC, an installed model or a separate browser session.
 
 ## Try it
 
-1. Open **The Squeeze** and get a fresh one-time code from the Hub. Joining creates a separate phone identity. A code already used on a computer cannot be reused.
+1. If moving devices, use Restore first. New users can open **The Squeeze** and get a fresh one-time code from the Hub. Joining creates a separate phone identity. A code already used on a computer cannot be reused.
 2. Choose **Auto**, **CPU** or **GPU** and start a session. The phone compares sets of numbers from public Archive excerpts. No transcript or image is needed. Auto uses the native CPU because it was faster for typical packets on the Pixel 6a. GPU requests WebGPU and falls back to CPU if unavailable.
 3. Sessions last up to five minutes. By default, switching apps or locking the phone stops work. To continue with the screen off, enable **Background sessions** in Settings and allow notifications. Start each session yourself. The notification shows a countdown and a **Stop** action. Battery Saver, an unplugged battery at or below 20%, a battery temperature at or above 38 °C or Android's moderate thermal status and above all stop work.
 4. A submitted job is pending until Archive review. Both engines use the same matching lane and CPU leaderboard. A valid result can contain zero matches. The board may take another 30 seconds to show a credit.
 
-The private HTTPS build uses the **live** Hub. Its contributions count. Use the isolated test build for development and score testing.
+Both the signed APK and private HTTPS build use the **live** Hub. Private testers should generate a recovery code in the updated private app before switching to the separately signed public app. Use the isolated test build for development and score testing.
 
 ## Move a juicer
 
@@ -21,7 +21,7 @@ An invite starts a separate juicer. Never remove an existing installation’s on
 
 ## Build locally
 
-Use Python 3, a JDK with Java 11 compilation support, Android SDK platform 36.1 and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME` to the installed tools. From the app repository root run
+Use Python 3.11+, a JDK with Java 11 compilation support, Android SDK platform 36.1 and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME` to the installed tools. From the app repository root run
 
 ```sh
 python android/build.py
@@ -29,6 +29,12 @@ adb install -r target/squeeze-android-private.apk
 ```
 
 The APK is signed locally with the Android debug key. Keep that key outside the repository. Reinstalling with the same key preserves local preferences. The Hub membership secret is encrypted with an app-specific Android Keystore key. Removing the app or forgetting the phone removes local access.
+
+## Release signing
+
+The public package is `life.tanggang.squeeze`. Its signing certificate SHA-256 fingerprint is `7AEAA41355B6D811A95DA8056F7EA85C61D8DE798B0CA9E53CD3D27971106753`. Verify with `apksigner verify --print-certs squeeze-android.apk`.
+
+From the release commit, supply the local release keystore path and password through `SQUEEZE_SIGN_STORE` and `SQUEEZE_SIGN_PASS`. Run `python android/build.py --release`, clear the credentials and run `python android/check_ui.py --release`. Attach `target/squeeze-android.apk` to the matching draft release, include its digest in `SHA256SUMS` and verify the downloaded copy before publishing. Never upload the keystore.
 
 ## Isolated device testing
 

@@ -1,4 +1,4 @@
-"""Build an isolated Android APK with platform SDK tools and a local debug key."""
+"""Build private, isolated test or signed public APKs using the Android SDK."""
 import argparse
 import base64
 import hashlib
@@ -7,20 +7,27 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import zipfile
 
 root = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
-parser.add_argument("--test", action="store_true", help="Isolate identity and restrict traffic to the private test Hub")
+variant = parser.add_mutually_exclusive_group()
+variant.add_argument("--test", action="store_true", help="Isolate identity and restrict traffic to the private test Hub")
+variant.add_argument("--release", action="store_true", help="Sign the public Android distribution")
 args = parser.parse_args()
 package = "life.tanggang.squeeze.privateapp"
 sdk = Path(os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT") or Path.home()/"AppData/Local/Android/Sdk")
 tools = sdk/"build-tools/36.0.0"
 jar = sdk/"platforms/android-36.1/android.jar"
 jdk = Path(os.getenv("JAVA_HOME") or "C:/Program Files/Android/Android Studio1/jbr")/"bin"
-key = Path.home()/".android/debug.keystore"
+release = args.release
+key = Path(os.environ["SQUEEZE_SIGN_STORE"]) if release else Path.home()/".android/debug.keystore"
+if release and (not key.is_file() or not os.environ.get("SQUEEZE_SIGN_PASS")):
+    raise SystemExit("A release keystore and password are required")
 test = args.test
-output = root.parent/"target"/("squeeze-android-test.apk" if test else "squeeze-android-private.apk")
+application = "life.tanggang.squeeze" if release else package+(".test" if test else "")
+output = root.parent/"target"/("squeeze-android.apk" if release else "squeeze-android-test.apk" if test else "squeeze-android-private.apk")
 output.parent.mkdir(exist_ok=True)
 def run(*args):
     subprocess.run([str(a) for a in args],check=True)
@@ -58,6 +65,14 @@ with tempfile.TemporaryDirectory() as tmp:
     page = page.replace('</body>','<script>'+script+'</script></body>')
     (assets/"mobile.html").write_bytes(page.encode())
     manifest = (root/"AndroidManifest.xml").read_text(encoding="utf-8-sig")
+    if release:
+        version = tomllib.loads((root.parent/"Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+        major, minor, patch = map(int,version.split("."))
+        if not (0 <= minor < 1000 and 0 <= patch < 1000):
+            raise ValueError("Version cannot be encoded as an Android version code")
+        version_code = major * 1000000 + minor * 1000 + patch
+        manifest = manifest.replace('android:versionName="private"',f'android:versionName="{version}"')
+        manifest = manifest.replace('android:versionCode="1"',f'android:versionCode="{version_code}"')
     if test:
         manifest = manifest.replace('android:label="The Squeeze"','android:label="Squeeze Test" android:networkSecurityConfig="@xml/test_network"')
         (res/"xml").mkdir()
@@ -70,7 +85,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (build/"Build.java").write_text('package '+package+'; final class Build { static final String BASE="'+base+'"; static final boolean TEST='+str(test).lower()+'; }',encoding="utf8")
     run(tools/"aapt2","compile","--dir",res,"-o",build/"res.zip")
     run(tools/"aapt2","link","-I",jar,"--manifest",build/"AndroidManifest.xml",
-        "--rename-manifest-package",package+(".test" if test else ""),"--custom-package",package,
+        "--rename-manifest-package",application,"--custom-package",package,
         "-A",assets,"--java",build,"-o",build/"unsigned.apk",build/"res.zip")
     run(jdk/"javac","-encoding","UTF-8","--release","11","-cp",jar,"-d",classes,
         *sorted((root/"src").glob("*.java")),*build.rglob("*.java"))
@@ -79,12 +94,22 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(build/"unsigned.apk","a") as z:
         z.write(build/"classes.dex","classes.dex")
     run(tools/"zipalign","-f","4",build/"unsigned.apk",build/"aligned.apk")
-    if not key.exists():
+    if not release and not key.exists():
         key.parent.mkdir(exist_ok=True)
         run(jdk/"keytool","-genkeypair","-alias","androiddebugkey","-storepass","android",
             "-keypass","android","-keystore",key,"-keyalg","RSA","-keysize","2048",
             "-validity","3650","-dname","CN=Android Debug,O=Android,C=US")
     signer = [jdk/"java","-jar",tools/"lib/apksigner.jar"]
-    run(*signer,"sign","--ks",key,"--ks-pass","pass:android","--out",output,build/"aligned.apk")
-    run(*signer,"verify",output)
+    password = "env:SQUEEZE_SIGN_PASS" if release else "pass:android"
+    signed = build/"signed.apk"
+    run(*signer,"sign","--ks",key,"--ks-pass",password,"--out",signed,build/"aligned.apk")
+    cert = subprocess.check_output([*signer,"verify","--print-certs",signed],text=True)
+    if release:
+        fingerprint = "7aeaa41355b6d811a95da8056f7ea85c61d8de798b0ca9e53cd3d27971106753"
+        if "Signer #1 certificate SHA-256 digest: "+fingerprint not in cert:
+            raise ValueError("Unrecognized release signer")
+        info = subprocess.check_output([tools/"aapt2","dump","badging",signed],text=True,encoding="utf8")
+        if not info.startswith(f"package: name='{application}' versionCode='{version_code}' versionName='{version}'") or "application-debuggable" in info:
+            raise ValueError("Unexpected APK manifest")
+    shutil.copyfile(signed,output)
     print(output)

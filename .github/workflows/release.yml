@@ -1,4 +1,4 @@
-# Pushing a tag like v0.4.0 builds every download on GitHub's machines, writes SHA256SUMS,
+# Pushing a tag like v0.4.0 builds desktop downloads on GitHub's machines, writes SHA256SUMS,
 # records signed build provenance, and opens a DRAFT release. Nothing is published until a
 # maintainer reviews the draft and presses Publish.
 name: Release
@@ -95,7 +95,9 @@ jobs:
 
           **Install or update.** Windows: download \`squeeze-windows.exe\` and run it (blue warning: More info, then Run anyway). Mac and Linux: paste \`curl -fsSL https://gpu.tanggang.life/install.sh | sh\` into Terminal. Your settings stay.
 
-          **Check a download** against \`SHA256SUMS\`, or with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`. Built by GitHub Actions from $GITHUB_SHA.
+          **Android 10+** Download \`squeeze-android.apk\` and open it to install. Keep your existing app installed when updating.
+
+          **Check a download** against \`SHA256SUMS\`. Desktop builds from $GITHUB_SHA also support \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`. Android is signed separately with the project's release key.
           EOF
           cat notes.md
       - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS

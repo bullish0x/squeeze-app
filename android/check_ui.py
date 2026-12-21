@@ -5,7 +5,7 @@ from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parent.parent
-with ZipFile(root / "target/squeeze-android-private.apk") as apk:
+with ZipFile(root / "target" / ("squeeze-android.apk" if "--release" in sys.argv else "squeeze-android-private.apk")) as apk:
     html = apk.read("assets/mobile.html").decode()
 
 with sync_playwright() as pw:
@@ -54,7 +54,7 @@ with sync_playwright() as pw:
             assert el("progress").inner_text() == "22.500%"
             assert el("pending-count").is_visible()
             fits()
-            if len(sys.argv)>1 and width==360:
+            if len(sys.argv)>1 and not sys.argv[1].startswith("--") and width==360:
                 render(running=True, remaining="03:42", me=dict(profile, username=None))
                 page.screenshot(path=str(Path(sys.argv[1])/("new-light.png" if light else "new-dark.png")))
             render(running=True, waiting=True)
@@ -91,7 +91,7 @@ with sync_playwright() as pw:
             render(running=True)
             assert el("background").is_disabled()
             assert el("issue").is_disabled()
-            if len(sys.argv)>1 and width==360 and not light:
+            if len(sys.argv)>1 and not sys.argv[1].startswith("--") and width==360 and not light:
                 render(me=dict(profile,username=None), status="Background sessions enabled.")
                 el("name").fill("")
                 page.screenshot(path=str(Path(sys.argv[1])/"settings-preview.png"),full_page=True)
