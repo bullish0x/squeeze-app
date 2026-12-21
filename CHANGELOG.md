@@ -3,6 +3,11 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## 0.8.0
+
+- Optional CPU image text now supports Windows x64 and Linux x64 as well as Linux ARM64.
+- Pin the local Python interpreter, virtual environment settings, and helper script. Windows also checks the base executable and Python DLL. The app keeps its existing opt-in requirement.
+
 ## 0.7.0
 
 - See archive progress by work type and your last 20 tracked contributions with review status and earned orange credit.
