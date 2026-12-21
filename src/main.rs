@@ -59,7 +59,7 @@ struct Config {
     hours: String,
     paused: bool,
     // Settings from the window. Older config files lack them, so each has a default.
-    /// The window starts squeezing by itself after idle_minutes without mouse or keyboard.
+    /// After Start is pressed, wait for idle_minutes without mouse or keyboard before beginning.
     #[serde(default)]
     start_when_idle: bool,
     #[serde(default = "on")]
@@ -82,6 +82,8 @@ struct Config {
     /// While squeezing, also write answers for Ask the archive when the hub offers it (Mid GPU and up).
     #[serde(default = "on")]
     answer_ask: bool,
+    #[serde(default)]
+    work_notifications: bool,
     /// "What I squeeze": archive work (on by default) and member work, each off until the juicer turns it on.
     #[serde(default = "on")]
     squeeze_archive: bool,
@@ -102,6 +104,23 @@ struct Hardware {
     ram_mb: u64,
     cpu_threads: usize,
     os: String,
+}
+
+fn shareable_memory(vram_mb: u64, ram_mb: u64, backend: &str, cap_mb: u64) -> u64 {
+    let measured = if backend == "metal" {
+        if vram_mb == 0 { ram_mb } else { ram_mb.min(vram_mb) }
+    } else { vram_mb };
+    if cap_mb == 0 { measured } else { measured.min(cap_mb) }
+}
+
+fn usable_memory(vram_mb: u64, backend: &str) -> u64 {
+    if backend == "metal" { vram_mb.saturating_mul(2) / 3 } else { vram_mb }
+}
+
+fn advertised_hardware(raw: &Hardware, config: &Config) -> Hardware {
+    let mut hardware = raw.clone();
+    hardware.vram_mb = shareable_memory(raw.vram_mb, raw.ram_mb, &raw.backend, config.vram_cap_mb);
+    hardware
 }
 
 fn config_path() -> PathBuf {
@@ -537,7 +556,6 @@ fn sync_archive_models(config: &Config, tier: u64, pull: bool) -> Result<Vec<Val
     let needs = fetch_needs(base).ok_or("Could not reach the Squeeze to check which models are needed.")?;
     let usable = usable_for_tier(&needs, tier);
     if usable.is_empty() { return Ok(Vec::new()); }
-    if pull { ensure_ollama(); }
     let mut local = local_models()?;
     let missing = missing_for_tier(&local, &usable);
     if !missing.is_empty() {
@@ -567,7 +585,11 @@ pub(crate) struct Hub { pub(crate) url: String, pub(crate) token: String }
 
 impl Hub {
     fn post(&self, path: &str, body: Value, timeout: u64) -> Result<Value, ureq::Error> {
-        Ok(agent(timeout).post(&format!("{}{}", self.url, path))
+        self.post_leased(path, &body, timeout, None)
+    }
+
+    fn post_leased(&self, path: &str, body: &Value, timeout: u64, lease_id: Option<&str>) -> Result<Value, ureq::Error> {
+        Ok(with_lease(agent(timeout).post(&format!("{}{}", self.url, path)), lease_id)
             .set("authorization", &format!("Bearer {}", self.token)).send_json(body)?
             .into_json()?)
     }
@@ -579,6 +601,14 @@ impl Hub {
         Ok(bytes)
     }
 }
+fn with_lease(request: ureq::Request, lease_id: Option<&str>) -> ureq::Request {
+    if let Some(id) = lease_id { request.set("X-Lease-Id", id) } else { request }
+}
+
+fn retry_result(error: &ureq::Error) -> bool {
+    matches!(error, ureq::Error::Transport(_) | ureq::Error::Status(429 | 500..=599, _))
+}
+
 use std::io::Read;
 
 pub(crate) fn hub_error(error: &ureq::Error) -> String {
@@ -798,14 +828,26 @@ fn announce_to(last: &mut String, reason: &str) {
     }
 }
 
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs()
+}
+
+fn retain_past_hour(recent: &mut Vec<u64>, now: u64) {
+    recent.retain(|&at| at <= now && now - at < 3600);
+}
+
 fn lend(mut config: Config) -> ! {
     let hub = Hub { url: config.hub.trim_end_matches('/').to_string(), token: config.token.clone() };
-    let mut hardware = detect_hardware();
+    let mut raw_hardware = detect_hardware();
     let mut hardware_at = Instant::now();
-    // The member chose how much graphics memory the Squeeze may count on; the hub sets the tier from it.
-    if config.vram_cap_mb > 0 && hardware.vram_mb > config.vram_cap_mb { hardware.vram_mb = config.vram_cap_mb; }
-    let mut recent: Vec<Instant> = Vec::new();
+    let hardware = advertised_hardware(&raw_hardware, &config);
+    let recent_path = config_path().with_file_name("recent-completions.json");
+    let mut recent: Vec<u64> = std::fs::read(&recent_path).ok()
+        .and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
     let mut last_reason = String::new();
+    let mut last_work_wake: Option<Instant> = None;
+    let mut waiting_for_idle_start = config.start_when_idle;
     let mut session_done = 0u32;
     // Ask answers: a socket to the hub's answer lane, open only while squeezing and while the hub offers it.
     let ask_lane = lane::start(&hub.url);
@@ -815,20 +857,38 @@ fn lend(mut config: Config) -> ! {
     let mut catalog_at = Instant::now();
     set_title("The Squeeze · starting");
     // A computer without a usable graphics card only does link checks, which need no model and no Ollama.
-    let mut light_only = false;
     let mut hub_tier = None::<u64>;
-    match hub.post("/v1/jobs/next", json!({"models": [], "hardware": hardware, "paused": true, "fresh": true, "archive_ready": false}), 30) {
-        Ok(v) => {
-            show(&v["me"]);
-            hub_tier = v["me"]["tier"].as_u64();
-            light_only = hub_tier == Some(0);
-        }
-        Err(e) => announce_to(&mut last_reason, &format!("Waiting: {}", hub_error(&e))),
-    }
-    // In a terminal, say once a day when a newer release is out. The window shows its own banner instead.
+    let mut tier_key = (hardware.vram_mb, hardware.backend, config.mode.clone());
+    let mut fresh = true;
+    // In a terminal, say once a day when a newer release is out.
     let mut update_at: Option<Instant> = None;
     loop {
         config = load_config().unwrap_or(config);
+        let wait = |secs: u64| thread::sleep(Duration::from_secs(secs));
+        if hardware_at.elapsed() > Duration::from_secs(600) {
+            raw_hardware = detect_hardware();
+            hardware_at = Instant::now();
+        }
+        let hardware = advertised_hardware(&raw_hardware, &config);
+        let key = (hardware.vram_mb, hardware.backend.clone(), config.mode.clone());
+        if hub_tier.is_none() || key != tier_key {
+            ask_lane.lock().unwrap().on = false;
+            match hub.post("/v1/jobs/next", json!({"models": [], "hardware": hardware, "paused": true, "fresh": fresh, "archive_ready": false, "mode": config.mode}), 30) {
+                Ok(v) => {
+                    show(&v["me"]);
+                    hub_tier = v["me"]["tier"].as_u64();
+                    tier_key = key;
+                    fresh = false;
+                }
+                Err(ureq::Error::Status(401, _)) => fail("This key is no longer active."),
+                Err(e) => {
+                    announce_to(&mut last_reason, &format!("Waiting: {}", hub_error(&e)));
+                    wait(30);
+                    continue;
+                }
+            }
+        }
+        let light_only = config.mode == "cpu" || hub_tier == Some(0);
         if !engine() && update_at.is_none_or(|t| t.elapsed() > Duration::from_secs(86_400)) {
             update_at = Some(Instant::now());
             if let Some(release) = update::newer(&config.hub) {
@@ -837,18 +897,14 @@ fn lend(mut config: Config) -> ! {
                 println!("        {}", update::how());
             }
         }
-        if hardware_at.elapsed() > Duration::from_secs(600) {
-            hardware = detect_hardware();
-            if config.vram_cap_mb > 0 && hardware.vram_mb > config.vram_cap_mb { hardware.vram_mb = config.vram_cap_mb; }
-            hardware_at = Instant::now();
-        }
-        let wait = |secs: u64| thread::sleep(Duration::from_secs(secs));
-        recent.retain(|t| t.elapsed() < Duration::from_secs(3600));
+        retain_past_hour(&mut recent, unix_now());
         let local_pause = if config.paused {
             Some("Paused on this computer. Run `squeeze resume` to continue.".to_string())
         } else if !within_hours(&config.hours) {
             Some(format!("Outside your squeeze hours ({}).", config.hours))
-        } else if config.idle_only && idle_seconds() < config.idle_minutes as u64 * 60 {
+        } else if (config.idle_only || (config.start_when_idle && waiting_for_idle_start))
+            && idle_seconds() < config.idle_minutes.max(1) as u64 * 60
+        {
             Some("Waiting until this computer is idle.".to_string())
         } else if config.pause_on_battery && on_battery() {
             Some("Paused while this computer runs on battery.".to_string())
@@ -857,10 +913,12 @@ fn lend(mut config: Config) -> ! {
         } else if config.max_jobs_per_hour > 0 && recent.len() as u32 >= config.max_jobs_per_hour {
             Some("Reached your hourly limit.".to_string())
         } else { None };
+        if local_pause.is_some() { ask_lane.lock().unwrap().on = false; }
+        else { waiting_for_idle_start = false; }
         if catalog_at.elapsed() > Duration::from_secs(600) { catalog = runner::catalog(&hub); catalog_at = Instant::now(); }
         // "What I squeeze": member kinds go to the hub only once their program and model are here and checked.
-        let want: Vec<&str> = [("image", config.squeeze_images), ("upscale", config.squeeze_upscale)].iter().filter(|k| k.1).map(|k| k.0).collect();
-        let vram = if config.vram_cap_mb > 0 { hardware.vram_mb.min(config.vram_cap_mb) } else { hardware.vram_mb };
+        let want: Vec<&str> = [("image", config.squeeze_images), ("upscale", config.squeeze_upscale)].iter().filter(|k| k.1 && config.mode != "cpu").map(|k| k.0).collect();
+        let vram = if config.mode == "cpu" { 0 } else { usable_memory(hardware.vram_mb, &hardware.backend) };
         let (accepts, member_models, memory_short) = runner::offer(&catalog, &want, &hardware.backend, vram);
         let local_pause = local_pause.or_else(|| (!config.squeeze_archive && accepts.is_empty()).then(|| if memory_short {
             "Pictures wait: this computer's memory is nearly full. They start again once other programs free some.".to_string()
@@ -869,8 +927,8 @@ fn lend(mut config: Config) -> ! {
         }));
         let mut archive_ready = !config.squeeze_archive || light_only;
         let mut models = Vec::new();
-        if config.squeeze_archive && !light_only {
-            let Some(tier) = hub_tier.or_else(|| fetch_tier(&hub)) else {
+        if local_pause.is_none() && config.squeeze_archive && !light_only {
+            let Some(tier) = hub_tier else {
                 announce_to(&mut last_reason, "Waiting: could not read this computer's tier from the Squeeze.");
                 wait(30);
                 continue;
@@ -884,8 +942,8 @@ fn lend(mut config: Config) -> ! {
                     } else if reason.contains("Ollama is not running") {
                         if config.start_ollama {
                             announce_to(&mut last_reason, "Getting ready: Ollama is not running. Trying to start it...");
-                            if !start_ollama() { wait(60); continue; }
-                            continue;
+                            if start_ollama() { continue; }
+                            announce_to(&mut last_reason, "Getting ready: Start Ollama, or run squeeze prepare to install it.");
                         }
                         announce_to(&mut last_reason, &format!("Getting ready: {reason} Start Ollama to continue."));
                     } else {
@@ -908,7 +966,7 @@ fn lend(mut config: Config) -> ! {
         let answer = match hub.post("/v1/jobs/next", json!({"models": offered, "paused": !hub_active,
                                                            "archive_ready": archive_ready, "accepts": accepts,
                                                            "archive": config.squeeze_archive, "hardware": hardware,
-                                                           "mode": config.mode}), 30) {
+                                                           "mode": config.mode, "work_notifications": config.work_notifications}), 30) {
             Ok(v) => v,
             Err(e) => {
                 if let ureq::Error::Status(401, _) = e {
@@ -924,7 +982,9 @@ fn lend(mut config: Config) -> ! {
         {
             let mut l = ask_lane.lock().unwrap();
             l.ticket = answer["answer_lane"]["ticket"].as_str().map(String::from);
-            l.on = hub_active && config.answer_ask && l.ticket.is_some();
+            l.answers = config.answer_ask && !light_only;
+            l.work = config.work_notifications && config.squeeze_archive;
+            l.on = hub_active && (l.answers || l.work) && l.ticket.is_some();
         }
         if !archive_ready && local_pause.is_none() {
             wait(30);
@@ -964,7 +1024,22 @@ fn lend(mut config: Config) -> ! {
             announce_to(&mut last_reason, &format!("Standing by: {reason}."));
             set_title("The Squeeze · standing by");
             live(&format!("  Running, standing by · last check-in {} · {session_done} oranges this session", clock()));
-            wait(answer["retry_after"].as_u64().unwrap_or(60).clamp(15, 600));
+            let seconds = answer["retry_after"].as_u64().unwrap_or(60).clamp(15, 600);
+            if config.work_notifications && config.squeeze_archive && !memory_short
+                && hub_reason == "no matching work right now"
+            {
+                let since = Instant::now();
+                while since.elapsed() < Duration::from_secs(seconds) {
+                    wait(1);
+                    let wake = ask_lane.lock().unwrap().work_hint.take();
+                    if wake.is_some_and(|hint| hint >= since)
+                        && last_work_wake.is_none_or(|last| last.elapsed() >= Duration::from_secs(30))
+                    {
+                        last_work_wake = Some(Instant::now());
+                        break;
+                    }
+                }
+            } else { wait(seconds); }
             continue;
         }
         let id = job["id"].as_str().unwrap_or_default().to_string();
@@ -984,14 +1059,15 @@ fn lend(mut config: Config) -> ! {
         let done = Arc::new(AtomicBool::new(false));
         let beat = {
             let (done, url, token, id) = (done.clone(), hub.url.clone(), hub.token.clone(), id.clone());
+            let lease = job["lease_id"].as_str().map(str::to_owned);
             let every = (job["lease_seconds"].as_u64().unwrap_or(900) / 3).max(30);
             thread::spawn(move || {
                 let hub = Hub { url, token };
                 let mut last = Instant::now();
                 while !done.load(Ordering::Relaxed) {
                     thread::sleep(Duration::from_secs(1));
-                    if last.elapsed().as_secs() >= every {
-                        let _ = hub.post(&format!("/v1/jobs/{id}/heartbeat"), json!({}), 30);
+                    if !done.load(Ordering::Relaxed) && last.elapsed().as_secs() >= every {
+                        let _ = hub.post_leased(&format!("/v1/jobs/{id}/heartbeat"), &json!({}), 30, lease.as_deref());
                         last = Instant::now();
                     }
                 }
@@ -1003,20 +1079,48 @@ fn lend(mut config: Config) -> ! {
             runner::run_job(&hub, job, &catalog, &hardware.backend, &ollama_url(), &archive_models)
         } else { run_job(&hub, job, &models) };
         ask_lane.lock().unwrap().busy = false;
-        done.store(true, Ordering::Relaxed);
-        let _ = beat.join();
         let seconds = started.elapsed().as_secs_f64();
+        let succeeded = outcome.is_ok();
         let body = match outcome {
             Ok(output) => json!({"output": output, "seconds": seconds}),
             Err(error) => json!({"error": error, "seconds": seconds}),
         };
-        match hub.post(&format!("/v1/jobs/{id}/result"), body, 60) {
-            Ok(v) => {
-                recent.push(Instant::now());
+        let path = format!("/v1/jobs/{id}/result");
+        let lease = job["lease_id"].as_str();
+        let mut receipt = hub.post_leased(&path, &body, 20, lease);
+        // A legacy hub does not provide an idempotency key for ambiguous writes.
+        if lease.is_some() {
+            for delay in [1, 3, 7] {
+                if !receipt.as_ref().is_err_and(retry_result) { break; }
+                announce_to(&mut last_reason, "Connection interrupted. Retrying the result.");
+                wait(delay);
+                receipt = hub.post_leased(&path, &body, 20, lease);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        let _ = beat.join();
+        match receipt {
+            Ok(v) if succeeded && v["ok"] == true && v["completed"] != false => {
+                recent.push(unix_now());
+                let temp = recent_path.with_extension("tmp");
+                let bytes = serde_json::to_vec(&recent).expect("timestamps serialize");
+                if let Err(e) = std::fs::write(&temp, bytes)
+                    .and_then(|()| std::fs::rename(temp, &recent_path))
+                {
+                    eprintln!("Could not save the hourly completion count: {e}");
+                }
                 session_done += 1;
+                if engine() {
+                    // Only a job kind and its elapsed time cross the engine-to-window pipe.
+                    let kind = job["kind"].as_str().unwrap_or_default();
+                    if matches!(kind, "http.check" | "ollama.chat" | "member.image" | "member.upscale") {
+                        println!("@timing {kind} {}", (seconds * 1000.0).round() as u64);
+                    }
+                }
                 live(&format!("  Done in {seconds:.0} s at {} · {session_done} oranges this session", clock()));
                 if session_done % 10 == 1 { print!("\r{:<78}\r", ""); show(&v["me"]); }
             }
+            Ok(_) => announce_to(&mut last_reason, "Job did not complete successfully."),
             Err(e) => announce_to(&mut last_reason, &format!("Could not hand in a job: {}.", hub_error(&e))),
         }
     }
@@ -1254,7 +1358,7 @@ fn pull_model(model: &str) -> Result<(), String> {
         if text != last {
             if engine() {
                 let pct = match (event["completed"].as_u64(), event["total"].as_u64()) { (Some(d), Some(t)) if t > 0 => d * 100 / t, _ => 0 };
-                println!("@progress {pct} {}", text.trim());
+                println!("@progress {pct} {model} · {}", text.trim());
             } else { print!("\r{text:<40}"); }
             io::stdout().flush().ok(); last = text;
         }
@@ -1295,6 +1399,7 @@ fn show_ladder(needs: &Value, tier: u64) {
 }
 
 fn prepare(config: &Config) {
+    if config.mode == "cpu" { return; }
     if !config.squeeze_archive {
         println!("Archive work is off in Settings, so Ollama isn't needed.");
         return;
@@ -1318,6 +1423,7 @@ fn prepare(config: &Config) {
         println!("This computer is ready. It does link checks, which need no graphics card and no download.");
         return;
     }
+    if config.start_ollama { ensure_ollama(); }
     if let Err(e) = sync_archive_models(config, tier, true) {
         fail(&e);
     }
@@ -1388,7 +1494,7 @@ fn setup(args: &[String]) -> Config {
         hub, name, mode, token: answer["token"].as_str().unwrap_or_default().into(),
         max_jobs_per_hour: limit.parse().unwrap_or(0),
         idle_only: idle.to_lowercase().starts_with('y'), idle_minutes: 5, hours, paused: false,
-        pause_on_battery: true, pause_for_games: true, start_ollama: true, keep_activity_days: 7, answer_ask: true, squeeze_archive: true,
+        pause_on_battery: true, pause_for_games: true, start_ollama: true, keep_activity_days: 7, answer_ask: true, squeeze_archive: true, work_notifications: false,
         ..Default::default()
     };
     if let Err(e) = save_config(&config) { fail(&format!("Could not save settings: {e}")); }
@@ -1440,7 +1546,6 @@ fn main() {
         // Double-click: set up if needed, get Ollama and the model ready, then squeeze.
         "start" => {
             let config = load_config().unwrap_or_else(|| setup(&args));
-            prepare(&config);
             println!("\nSqueezing for the archive. Leave this window open; close it to stop.\n");
             lend(config)
         }
@@ -1467,7 +1572,7 @@ fn main() {
             let hub = Hub { url: config.hub.trim_end_matches('/').to_string(), token: config.token.clone() };
             let catalog = runner::catalog(&hub);
             let hw = detect_hardware();
-            let vram = if config.vram_cap_mb > 0 { hw.vram_mb.min(config.vram_cap_mb) } else { hw.vram_mb };
+            let vram = usable_memory(advertised_hardware(&hw, &config).vram_mb, &hw.backend);
             let label = if kind == "image" { "Images" } else { "Upscaling" };
             if command == "remove" {
                 runner::remove(kind, &catalog, &hw.backend);
@@ -1528,6 +1633,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metal_caps_the_smaller_memory_report_before_reserving_a_third() {
+        assert_eq!(usable_memory(shareable_memory(16384, 32768, "metal", 0), "metal"), 10922);
+        assert_eq!(usable_memory(shareable_memory(32768, 16384, "metal", 0), "metal"), 10922);
+        assert_eq!(usable_memory(shareable_memory(0, 16384, "metal", 11250), "metal"), 7500);
+        assert_eq!(usable_memory(shareable_memory(8192, 65536, "cuda", 6000), "cuda"), 6000);
+        assert_eq!(shareable_memory(0, 16384, "cpu", 0), 0);
+    }
+
+    #[test]
+    fn rolling_hour_expires_at_the_hour_boundary() {
+        let mut recent = vec![100, 101, 3699, 3701];
+        retain_past_hour(&mut recent, 3700);
+        assert_eq!(recent, [101, 3699]);
+    }
 
     #[test]
     fn link_checks_refuse_non_public_addresses() {

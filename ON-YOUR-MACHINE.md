@@ -58,7 +58,7 @@ carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sen
 | Settings | `%APPDATA%\TangGangSqueeze` | `~/Library/Application Support/TangGangSqueeze` | `~/.config/TangGangSqueeze` |
 | Downloads for Pictures and Upscaling | `%LOCALAPPDATA%\TangGangSqueeze` | `~/Library/Application Support/TangGangSqueeze/work` | `~/.local/share/TangGangSqueeze` |
 
-- **Settings folder:** `config.json` (hub address, your key, name, limits and switches; written in one step and, on Mac and Linux, readable only by you), `activity.json` (when
+- **Settings folder:** `config.json` (hub address, your key, name, limits and switches; written in one step and, on Mac and Linux, readable only by you), `recent-completions.json` (completion timestamps for the rolling hourly limit), `activity.json` (when
   work ran, kept 7 days by default, never sent anywhere), `guide-seen`, `window.lock` (macOS and Linux) and
   `webview/` (the window's own browser data).
 - **Downloads folder:** `runners/`, `models/`, `downloads/` and `catalog.json`. Empty unless you switch on
@@ -86,6 +86,7 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
   own bundles the way Ollama's installer does.
 - **Small system tools** that read your hardware and whether you're busy: `nvidia-smi`, `rocm-smi`, PowerShell
   (Windows), `sysctl`, `ioreg`, `pmset` and `date` (macOS), `loginctl`, `xprintidle`, `xprop`, `df` and `date` (Linux).
+  NVIDIA GPU utilization and VRAM use shown in the window are sampled locally with `nvidia-smi`. The window also keeps up to 31 successful job timings per type in memory during the current session. The timing summary is never written to disk or sent to the hub.
   If idle time cannot be measured, The Squeeze waits instead of treating the computer as idle.
 - **`sd-cli` and `realesrgan-ncnn-vulkan`**, only for picture jobs you switched on, at low priority, one job at a time.
 - **Your web browser**, when you click a link in the window.
@@ -99,7 +100,8 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
 | Start Ollama if it isn't running | **On** | Settings |
 | Pause on battery, pause for games | **On** | Settings |
 | Pictures, Upscaling | Off | Settings → What I squeeze |
-| Start when this computer is idle | Off | Settings |
+| Start when this computer is idle | Off | Settings. After you press Start, sharing waits for idle time. |
+| Wake when archive work arrives | Off | Settings. Uses the existing outbound hub socket while the app is sharing. |
 
 Without the window (servers), edit `config.json`: `"answer_ask": false`, `"squeeze_archive": false`. Run
 `squeeze pause` to stop taking work.

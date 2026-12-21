@@ -9,7 +9,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const icon = (id) => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`;
 
 const TIERS = ["CPU only", "Small", "Mid", "Large", "Max"];
-const CAPS = [3000, 7000, 11000, 18000];
+const CAPS = [3000, 4000, 7500, 12000];
+const tierCap = (tier, backend) => backend === "metal" ? Math.ceil(CAPS[tier] * 3 / 2) : CAPS[tier];
 // First run shows one short screen; How it works opens the full four-step guide.
 let guideFull = false;
 const guideSteps = () => (guideFull ? GUIDE.length : 1);
@@ -56,6 +57,7 @@ const shortGpu = (g) => g.replace(/^NVIDIA GeForce |^NVIDIA |^AMD Radeon |^Intel
 function hoursText(h) { return h == null ? null : h < 10 ? h.toFixed(1) : String(Math.round(h)); }
 
 // ---------- state ----------
+let activityFilter = "all";
 let S = null;                 // the last state from Rust
 let view = null;              // main | guide | settings
 let step = 0;                 // guide step
@@ -190,9 +192,12 @@ function renderMain() {
     const up = S.update;
     if (up && up.version) {
       banner.hidden = false;
+      const isOpen = $("details", banner)?.open;
       banner.innerHTML = `<span>A new version of The Squeeze is available: <strong>v${esc(up.version)}</strong> (you have v${esc(S.version || "")}).</span>
         <a href="${esc(up.url || "https://gpu.tanggang.life")}" data-open>Get the update</a>
-        ${up.how ? `<div class="muted">${esc(up.how)}</div>` : ""}`;
+        ${up.how ? `<div class="muted">${esc(up.how)}</div>` : ""}
+        ${up.notes ? `<details><summary>Release notes</summary><p class="release-notes">${esc(up.notes)}</p></details>` : ""}`;
+      if (isOpen && $("details", banner)) $("details", banner).open = true;
     } else {
       banner.hidden = true;
       banner.textContent = "";
@@ -220,6 +225,22 @@ function renderMain() {
   go.dataset.act = st === "ready" ? "start" : st === "stopped" ? "again" : "stop";
 
   renderStanding(me);
+  const impact = me.impact;
+  const impactBox = $("#impact");
+  impactBox.hidden = !impact;
+  if (impact) {
+    const counts = (prefix) => [
+      ["jobs", "job"], ["seconds", "hour"], ["leads", "lead"], ["findings", "finding"],
+    ].flatMap(([field, label]) => {
+      const value = impact[prefix + field];
+      if (!Number.isFinite(value)) return [];
+      const count = field === "seconds" ? hoursText(value / 3600) : value;
+      return [`${count} ${label}${Number(count) === 1 ? "" : "s"}`];
+    }).join(" · ");
+    const week = counts("week_"), total = counts("");
+    const types = Array.isArray(impact.by_type) ? impact.by_type.map(({type, jobs}) => `${jobs} ${String(type ?? "").replaceAll("_", " ")}`).join(" · ") : "";
+    impactBox.innerHTML = `<h2>Contribution</h2>${week ? `<p>Last 7 days · ${esc(week)}</p>` : ""}${total ? `<p>Since tracking began · ${esc(total)}</p>` : ""}${types ? `<p>${esc(types)}</p>` : ""}<p class="muted">Only newly tracked jobs count here. Findings count when your leads support a verified result.</p>`;
+  }
 }
 
 function renderStanding(me) {
@@ -227,12 +248,14 @@ function renderStanding(me) {
   if (!S.me) { box.innerHTML = ""; return; }
   const badges = (me.badges || []).map((b) => b.label).filter(Boolean);
   const streak = me.streak || 0;
-  let html = badges.map((b) => `<span class="badge"><i></i>${esc(b)}</span>`).join("");
+  // Who you are on the public board: your name, or "Juicer" when you have none, plus your install tag.
+  const who = me.tag ? `<span class="badge who" title="Find yourself on the leaderboard with this">${me.username ? "@" + esc(me.username) : "Juicer"} #${esc(me.tag)}</span>` : "";
+  let html = who + badges.map((b) => `<span class="badge"><i></i>${esc(b)}</span>`).join("");
   if (streak > 1) html += `<span class="badge streak">${streak}-day streak</span>`;
   const w = me.week || {}, next = w.next && typeof w.next === "object" ? w.next : null;
   let text;
   if (w.rank === 1) text = `#1 this week with ${w.oranges} oranges. Hold the top spot.`;
-  else if (w.rank != null && next) text = `#${w.rank} this week · ${plural(next.gap || 1)} to pass @${esc(next.name || "?")}`;
+  else if (w.rank != null && next) text = `#${w.rank} this week · ${plural(next.gap || 1)} to pass ${next.name ? "@" + esc(next.name) : next.tag ? "Juicer #" + esc(next.tag) : "the juicer ahead"}`;
   else if (w.rank != null) text = `#${w.rank} this week`;
   else if (next) text = `Squeeze ${plural(next.gap || 1)} to join this week's board`;
   else text = "Squeeze an orange to get on this week's board";
@@ -283,6 +306,19 @@ function renderRail() {
   let html = ladder && ladder.length && S.tier != null
     ? trackHtml(ladder, S.tier) + runsHtml(ladder, S.tier)
     : `<p class="muted">Checking which tier this computer is…</p>`;
+  if (S.hub_health) html += `<p class="muted">Hub · ${esc(S.hub_health)}</p>`;
+  if (Array.isArray(S.gpu_usage)) {
+    const [load, used, total] = S.gpu_usage;
+    html += `<p class="muted">System-wide GPU use · ${load}% · ${(used / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} GiB VRAM</p>`;
+  }
+  const timingLabels = { "http.check": "Link checks", "ollama.chat": "Archive model jobs", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
+  const timings = Array.isArray(S.timings) ? S.timings : [];
+  if (timings.length) {
+    html += `<div class="runs"><h3>Observed job times</h3>
+      <p class="muted">Median processing time from up to 31 successful jobs per type in your latest session. Inputs, model warm-up, and other activity can affect these times.</p>
+      ${timings.map(({kind, samples, median_ms}) =>
+        `<p>${esc(timingLabels[kind] || kind)} · ${median_ms < 1000 ? `${Math.round(median_ms)} ms` : `${(median_ms / 1000).toFixed(1)} s`} · ${samples} ${samples === 1 ? "sample" : "samples"}</p>`).join("")}</div>`;
+  }
   if (S.models && S.models.detail) html += `<p class="muted">${esc(S.models.detail)}</p>`;
   if (tiers.innerHTML !== html) tiers.innerHTML = html;
   renderActivity();
@@ -292,7 +328,7 @@ function dayOf(at) { return Math.floor((at + (S.utc_offset_min || 0) * 60) / 864
 
 function renderActivity() {
   const ev = S.events || [];
-  const sig = ev.length + ":" + (ev[0] ? ev[0].at + ev[0].text : "");
+  const sig = activityFilter + ":" + ev.length + ":" + (ev[0] ? ev[0].at + ev[0].text : "");
   const today = dayOf(S.now || Date.now() / 1000);
   const todayOranges = ev.filter((e) => dayOf(e.at) === today && e.text.startsWith("Squeezed")).length;
   const pill = $("#today");
@@ -302,10 +338,12 @@ function renderActivity() {
   const prevTop = eventsSig ? eventsSig : null;
   eventsSig = sig;
   const box = $("#activity");
+  const filtered = ev.filter((e) => activityFilter === "all" || (e.text.startsWith("Squeezed") === (activityFilter === "completed")));
+  if (ev.length && !filtered.length) { box.innerHTML = `<p class="empty">No activity matches this filter.</p>`; return; }
   if (!ev.length) { box.innerHTML = `<p class="empty">Nothing yet. Press Start and each orange shows up here.</p>`; return; }
   const known = new Set($$(".ev", box).map((e) => e.dataset.k));
   let html = "", last = null;
-  for (const e of ev) {
+  for (const e of filtered) {
     const d = dayOf(e.at);
     if (d !== last) { html += `<div class="day">${dayLabel(d, today)}</div>`; last = d; }
     const k = e.at + "|" + e.text;
@@ -407,10 +445,10 @@ function closeGuide() { send("guide_done"); step = 0; setView("main"); }
 
 // ---------- settings ----------
 function cfg() { return (S && S.config) || null; }
-function saveConfig(patch, restart = false) {
+function saveConfig(patch) {
   const c = cfg(); if (!c) return;
   Object.assign(c, patch);
-  send("config", { config: c, restart });
+  send("config", { config: c });
   if ("theme" in patch) { themePref = c.theme; applyTheme(); markTheme(); }
 }
 function markTheme() {
@@ -428,20 +466,23 @@ function buildSettings() {
   if (!c) { cols.innerHTML = `<p class="muted">Join the Squeeze first; settings appear once this computer has a code.</p>`; return; }
   const raw = S.vram_mb || 0;
   const vram = usableMb(raw, S.backend);
-  const real = S.tier != null ? S.tier : tierOfMb(vram);
+  const real = tierOfMb(vram);
   const effective = c.vram_cap_mb === 0 ? vram : usableMb(Math.min(c.vram_cap_mb, Math.max(raw, 1)), S.backend);
-  const chosen = tierOfMb(effective);
+  const chosen = c.mode === "cpu" ? 0 : tierOfMb(effective);
+  const profile = c.vram_cap_mb === 0 ? "full" :
+    c.vram_cap_mb === tierCap(1, S.backend) ? "light" :
+    c.vram_cap_mb === tierCap(2, S.backend) ? "balanced" : "custom";
   const cardName = (S.gpu || "").split(" · ")[0].replace("NVIDIA GeForce ", "");
-  const hint = raw > 0 ? `${esc(cardName)} · ${Math.floor((raw + 512) / 1024)} GB` : "No graphics card found";
-  let opts = `<option value="auto"${c.vram_cap_mb === 0 ? " selected" : ""}>Auto (${TIERS[real]})</option>`;
+  const hint = raw > 0 ? `${esc(cardName)} · ${Math.floor((raw + 512) / 1024)} GiB` : "No graphics card found";
+  let opts = `<option value="auto"${(c.vram_cap_mb === 0 || chosen === real) ? " selected" : ""}>Auto (${TIERS[real]})</option>`;
   for (let t = real - 1; t >= 0; t--) opts += `<option value="${t}"${c.vram_cap_mb !== 0 && chosen === t ? " selected" : ""}>${TIERS[t]}</option>`;
   const maxGb = Math.max(2, Math.floor((raw + 512) / 1024));
   const gb = c.vram_cap_mb === 0 ? maxGb : Math.min(maxGb, Math.max(2, Math.floor((c.vram_cap_mb + 512) / 1024)));
   const keepLabel = (d) => (d === 1 ? "1 day" : `${d} days`);
   const keep = [1, 7, 30, 90].map((d) => `<option value="${d}"${c.keep_activity_days === d ? " selected" : ""}>${keepLabel(d)}</option>`).join("");
   const me = S.me || {};
-  const tag = me.tag ? ` Your tag #${esc(me.tag)} shows beside it.` : "";
-  const askHint = tierOfMb(effective) < 2 ? "Needs Mid GPU or better, so this computer won't be asked yet" : "While squeezing, write answers for Ask the archive";
+  const tag = me.tag ? ` Your tag is #${esc(me.tag)}. Without a name you're listed as Juicer #${esc(me.tag)}.` : "";
+  const askHint = chosen < 2 ? "Needs Mid GPU or better, so this computer won't be asked yet" : "While squeezing, write answers for Ask the archive";
 
   cols.innerHTML = `
   <div>
@@ -449,26 +490,30 @@ function buildSettings() {
     <div class="card rows" id="s-squeeze"></div>
     <h2>When to squeeze</h2>
     <div class="card rows">
-      ${row("Start when this computer is idle", "After Start is waiting, begin on its own once the mouse and keyboard have been still.", sw("start_when_idle", c.start_when_idle))}
+      ${row("Start when this computer is idle", "After you press Start, wait for the computer to be idle before sharing.", sw("start_when_idle", c.start_when_idle))}
       ${row("Pause when I come back", "While squeezing, wait until the computer is idle again.", sw("idle_only", c.idle_only))}
+      ${row("Wake when archive work arrives", "Check sooner when the Ask connection carries a work hint.", sw("work_notifications", c.work_notifications))}
       ${row("Idle minutes", "How long with no input before idle start or pause.", `<select class="field" id="s-idle-min" aria-label="Idle minutes">${[5, 10, 15, 30, 60].map((m) => `<option value="${m}"${c.idle_minutes === m ? " selected" : ""}>${m} min</option>`).join("")}</select>`)}
       ${row("Squeeze hours", "Local time, e.g. 22-8. Blank means any time.", `<input class="field mono" id="s-hours" placeholder="22-8" spellcheck="false" value="${esc(c.hours || "")}">`)}
-      ${row("Oranges per hour", "0 means no limit", `<input class="field mono" id="s-max-hour" type="number" min="0" max="500" step="1" value="${c.max_jobs_per_hour || 0}" aria-label="Most oranges per hour">`)}
+      ${row("Oranges per hour", "Completed jobs in the past 60 minutes. 0 means no limit", `<input class="field mono" id="s-max-hour" type="number" min="0" max="500" step="1" value="${c.max_jobs_per_hour || 0}" aria-label="Most oranges per hour">`)}
       ${row("Pause on battery", "Picks up again when you plug in", sw("pause_on_battery", c.pause_on_battery))}
       ${onWindows() ? row("Pause for games", "And other full-screen apps", sw("pause_for_games", c.pause_for_games)) : ""}
     </div>
     <h2>GPU</h2>
     <div class="card rows">
       ${row("Use", "GPU, CPU, or both. A later hub check-in can refresh this without joining again.", `<select class="field" id="s-mode" aria-label="Use GPU or CPU"><option value="gpu"${c.mode === "gpu" ? " selected" : ""}>GPU</option><option value="cpu"${c.mode === "cpu" ? " selected" : ""}>CPU</option><option value="both"${!c.mode || c.mode === "both" ? " selected" : ""}>Both</option></select>`)}
+      ${row("Resource profile", "Light targets Small GPU, Balanced targets Mid GPU, and Full uses the available budget.", `<select class="field" id="s-profile" aria-label="Resource profile">${["Light", "Balanced", "Full", "Custom"].map((label) => `<option value="${label.toLowerCase()}"${profile === label.toLowerCase() ? " selected" : ""}>${label}</option>`).join("")}</select>`)}
       ${row("Tier", hint, `<select class="field" id="s-tier" aria-label="Tier">${opts}</select>`)}
       <div class="row stack">
-        <div class="line"><div class="t" style="flex:1">GPU memory it may use</div><span class="gb" id="s-gb-label">${gb} of ${maxGb} GB</span></div>
-        <input type="range" id="s-gb" min="2" max="${maxGb}" step="1" value="${gb}" aria-label="GPU memory it may use, in GB">
+        <div class="line"><div class="t" style="flex:1">Memory budget for jobs</div><span class="gb" id="s-gb-label">${gb} of ${maxGb} GiB</span></div>
+        <input type="range" id="s-gb" min="2" max="${maxGb}" step="1" value="${gb}" aria-label="Memory budget for jobs, in GiB">
         <div class="h" id="s-gb-note"></div>
       </div>
     </div>
     <h2>Help</h2>
     <div class="card rows">
+      ${row("App update", `Installed v${esc(S.version || "")}<span id="s-update-status" aria-live="polite"></span>`, `<button class="btn" type="button" id="s-check-update">Check for updates</button>`)}
+      <div id="s-update-detail"></div>
       ${row("How The Squeeze works", "What the app does, in four short steps", `<button class="btn hot" type="button" data-go="guide">Open the guide</button>`)}
     </div>
   </div>
@@ -559,15 +604,29 @@ function gbNote() {
   const r = $("#s-gb"); if (!r) return;
   const pct = r.max > r.min ? ((r.value - r.min) / (r.max - r.min)) * 100 : 100;
   r.style.setProperty("--fill", `${pct}%`);
-  const t = S.tier != null && c.vram_cap_mb === 0 ? S.tier : tierOfMb(usableMb(c.vram_cap_mb === 0 ? S.vram_mb || 0 : c.vram_cap_mb, S.backend));
-  $("#s-gb-note").textContent = t === 0 ? "At this size no model fits, so this computer does link checks."
-    : t === 1 ? "At this size this computer reads the text in pictures." : "Less memory can mean a lower tier and lighter work.";
+  const raw = S.vram_mb || 0;
+  const usable = usableMb(c.vram_cap_mb ? Math.min(raw, c.vram_cap_mb) : raw, S.backend);
+  const t = c.mode === "cpu" ? 0 : tierOfMb(usable);
+  const budget = S.backend === "metal"
+    ? `Apple silicon uses up to two-thirds of this shared memory budget (${(usable / 1024).toFixed(1)} GiB eligible). ` : "";
+  $("#s-gb-note").textContent = budget + `${TIERS[t]}. The budget controls which jobs this computer can accept.`;
 }
 
 // What the Settings page shows that can arrive after it opens: the graphics card, the tier, the leaderboard tag.
 function hardwareSig() { return [S.vram_mb, S.gpu, S.tier, S.me && S.me.tag, !!S.config].join("|"); }
 
 function updateSettings() {
+  const updateStatus = $("#s-update-status");
+  if (updateStatus) updateStatus.textContent = S.update_status ? ` · ${S.update_status}` : "";
+  const release = $("#s-update-detail");
+  if (release) {
+    const up = S.update;
+    const detail = up ? `<div class="row stack"><a class="btn" href="${esc(up.url || "")}" data-open>Open v${esc(up.version)} release</a><span class="h">${esc(up.how || "")}</span>${up.notes ? `<details><summary>Release notes</summary><p class="release-notes">${esc(up.notes)}</p></details>` : ""}</div>` : "";
+    if (release.dataset.detail !== detail) {
+      release.innerHTML = detail;
+      release.dataset.detail = detail;
+    }
+  }
   if (!settingsBuilt) return;
   renderSqueeze();
   const typing = document.activeElement && document.activeElement.matches("#settings input[type=text], #settings input:not([type]), #settings select");
@@ -588,6 +647,11 @@ function updateSettings() {
 
 document.addEventListener("change", (e) => {
   const t = e.target;
+  if (t.id === "activity-filter") {
+    activityFilter = t.value;
+    renderActivity();
+    return;
+  }
   if (!t.closest("#settings")) return;
   if (t.matches(".switch input[data-kind]")) {
     const k = ((S && S.member) || []).find((x) => x.name === t.dataset.kind);
@@ -601,19 +665,26 @@ document.addEventListener("change", (e) => {
   }
   if (t.matches(".switch input")) {
     const key = t.dataset.key;
-    if (key === "squeeze_archive") saveConfig({ squeeze_archive: t.checked }, true);
+    if (key === "squeeze_archive") saveConfig({ squeeze_archive: t.checked });
     else saveConfig({ [key]: t.checked });
+  } else if (t.id === "s-profile") {
+    const profile = t.value;
+    if (profile === "custom") { $("#s-gb").focus(); return; }
+    const cap = profile === "full" ? 0 : tierCap(profile === "light" ? 1 : 2, S.backend);
+    saveConfig({ vram_cap_mb: cap });
+    buildSettings();
   } else if (t.id === "s-tier") {
-    saveConfig({ vram_cap_mb: t.value === "auto" ? 0 : CAPS[+t.value] }, true);
+    saveConfig({ vram_cap_mb: t.value === "auto" ? 0 : tierCap(+t.value, S.backend) });
     buildSettings();
   } else if (t.id === "s-gb") {
     const max = +t.max, gb = +t.value;
-    saveConfig({ vram_cap_mb: gb >= max ? 0 : gb * 1024 }, true);
+    saveConfig({ vram_cap_mb: gb >= max ? 0 : gb * 1024 });
     buildSettings();
   } else if (t.id === "s-idle-min") {
     saveConfig({ idle_minutes: +t.value });
   } else if (t.id === "s-mode") {
-    saveConfig({ mode: t.value }, true);
+    saveConfig({ mode: t.value });
+    buildSettings();
   } else if (t.id === "s-hours") {
     saveConfig({ hours: t.value.trim() });
   } else if (t.id === "s-max-hour") {
@@ -628,7 +699,7 @@ document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.id === "s-gb") {
     const max = +t.max;
-    $("#s-gb-label").textContent = `${t.value} of ${max} GB`;
+    $("#s-gb-label").textContent = `${t.value} of ${max} GiB`;
     const pct = max > +t.min ? ((t.value - t.min) / (max - t.min)) * 100 : 100;
     t.style.setProperty("--fill", `${pct}%`);
   } else if (t.id === "s-name") updateSettings();
@@ -749,6 +820,10 @@ document.addEventListener("click", (e) => {
     case "settings-back": setView("main"); break;
     case "guide-next": guideGo(step + 1); break;
     case "guide-back": guideGo(step - 1); break;
+    case "s-check-update":
+      $("#s-update-status").textContent = " · Checking for updates…";
+      send("check_update");
+      break;
     case "s-clear": send("clear_activity"); break;
     case "s-name-save": send("name", { name: $("#s-name").value.trim() }); break;
   }

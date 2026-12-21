@@ -551,7 +551,7 @@ pub fn run_job(hub: &Hub, job: &Value, catalog: &Value, backend: &str, ollama: &
     };
     let bytes = std::fs::read(&file).map_err(|_| "the runner made no picture".to_string())?;
     if bytes.len() > 80_000_000 { return Err("the picture is too large to hand in".into()); }
-    agent(300).put(&format!("{}/v1/jobs/{id}/file", hub.url)).set("authorization", &format!("Bearer {}", hub.token))
+    super::with_lease(agent(300).put(&format!("{}/v1/jobs/{id}/file", hub.url)), job["lease_id"].as_str()).set("authorization", &format!("Bearer {}", hub.token))
         .set("content-type", content_type).send_bytes(&bytes).map_err(|e| hub_error(&e))?;
     drop(cleanup);
     Ok(json!({"file": true, "bytes": bytes.len()}))
