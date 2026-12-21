@@ -30,7 +30,7 @@
       { name: "upscale", label: "Upscaling", possible: true, hub_open: true, model: "Real-ESRGAN x4plus", ready: false, missing: 45474481, total: 45474481, program: "upscaler" },
       { name: "3d", label: "3D models", why: "Coming later" },
     ],
-    version: "0.8.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
+    version: "0.9.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
     test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: "" },
   };
   if (q.has("timings")) state.timings = [{kind: "http.check", samples: 11, median_ms: 326}, {kind: "ollama.chat", samples: 6, median_ms: 23580}];
@@ -60,7 +60,7 @@
     Object.assign(state, { tier:0, gpu:"", vram_mb:0, backend:"cpu" });
     Object.assign(state.config, { mode:"cpu", squeeze_archive_match:true, rapid_ocr:true });
   }
-  if (q.has("update")) state.update = { version: "0.8.1", url: "https://github.com/bullish0x/squeeze-app/releases/latest", notes: "More reliable result delivery", how: "Open the release page for the Windows installer." };
+  if (q.has("update")) state.update = { version: "0.9.1", url: "https://github.com/bullish0x/squeeze-app/releases/latest", notes: "More reliable result delivery", how: "Open the release page for the Windows installer." };
   if (state.state === "join") { state.configured = false; state.config = null; state.me = null; state.events = []; }
   if (state.state === "in line") state.line = [3, 24];
   if (state.state === "stopped") state.failed = "Ollama didn't answer on this computer. Start it again, or see Help.";
