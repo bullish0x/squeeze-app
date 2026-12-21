@@ -537,3 +537,13 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2.5px solid v
 #tiers progress { width: 100%; accent-color: var(--orange); height: .55rem; }
 #receipt { font-weight: 700; }
 #join-archive-match { accent-color: var(--orange); }
+
+.archive-lanes { list-style: none; padding: 0; margin: .55rem 0 0; }
+.archive-lanes li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .6rem; margin: .25rem 0; }
+.archive-lanes li span:last-child { font-variant-numeric: tabular-nums; }
+#contribution-history { margin-top: .65rem; padding: .65rem .9rem; }
+#contribution-history summary { cursor: pointer; font-weight: 700; }
+#contribution-entries { max-height: 19rem; overflow: auto; }
+#contribution-entries table { width: 100%; border-collapse: collapse; margin-top: .35rem; font-size: .83rem; }
+#contribution-entries th, #contribution-entries td { padding: .32rem .3rem; text-align: left; vertical-align: top; }
+#contribution-entries time { display: block; white-space: nowrap; font-size: .76rem; font-weight: 400; }

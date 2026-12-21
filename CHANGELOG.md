@@ -3,6 +3,12 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## 0.7.0
+
+- See archive progress by work type and your last 20 tracked contributions with review status and earned orange credit.
+- Use `squeeze status` for progress and `squeeze history` for contributions from a terminal.
+- A Linux ARM64 operator can opt into CPU image text with a locally installed, pinned RapidOCR helper.
+
 ## 0.6.0
 
 - CPU and Both modes can opt in to matching archive fingerprints without Ollama. The app highlights matching when it waits for work.

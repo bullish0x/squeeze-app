@@ -30,7 +30,7 @@
       { name: "upscale", label: "Upscaling", possible: true, hub_open: true, model: "Real-ESRGAN x4plus", ready: false, missing: 45474481, total: 45474481, program: "upscaler" },
       { name: "3d", label: "3D models", why: "Coming later" },
     ],
-    version: "0.6.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
+    version: "0.7.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
     test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: q.get("theme") || "" },
   };
   if (q.has("timings")) state.timings = [{kind: "http.check", samples: 11, median_ms: 326}, {kind: "ollama.chat", samples: 6, median_ms: 23580}];
@@ -38,6 +38,16 @@
     state.me.points = 36;
     state.me.quality = { accepted: 12, pending: 1, returned: 2 };
     state.me.archive = { done: 6820, total: 9125 };
+    if (q.has("history")) {
+      state.me.archive = {done: 125, total: 1160, lanes: {
+        discovery:{done:90,total:1000}, ocr:{done:16,total:120}, matching:{done:11,total:20}, links:{done:8,total:20}
+      }};
+      state.me.history = [
+        {at:now-20,type:"archive.match",quality:"pending",points:0,leads:0,findings:0},
+        {at:now-180,type:"ocr.glm",quality:"accepted",points:2,leads:1,findings:0},
+        {at:now-3700,type:"http.check",quality:"returned",points:0,leads:0,findings:0}
+      ];
+    }
     state.last_receipt = "Job submitted for review · 0 oranges credited · up to 3 oranges if accepted";
     state.events.unshift(ev(20, "Job submitted for review · 0 oranges credited · up to 3 oranges if accepted · 5 s"));
   }

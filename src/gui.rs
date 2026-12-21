@@ -800,7 +800,7 @@ impl App {
         if !self.page_ready { return; }
 
         // The key never goes to the page.
-        let config = self.config.as_ref().map(|c| { let mut v = serde_json::to_value(c).unwrap_or(Value::Null); v["token"] = json!(""); v });
+        let config = self.config.as_ref().map(|c| { let mut v = serde_json::to_value(c).unwrap_or(Value::Null); v["token"] = json!(""); v["rapid_ocr"] = json!(c.rapid_ocr.as_ref().is_some_and(super::rapid_ocr::Helper::ready)); v });
         let test_view = std::env::var("SQUEEZE_TEST_VIEW").unwrap_or_default();
         let test_step = std::env::var("SQUEEZE_TEST_GUIDE_STEP").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
         let test_theme = std::env::var("SQUEEZE_TEST_THEME").unwrap_or_default();
@@ -952,6 +952,7 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
         if let Some((kind, ms)) = timing.split_once(' ') {
             let kind = match kind {
                 "archive.match" => "archive.match",
+                "ocr.rapid" => "ocr.rapid",
                 "http.check" => "http.check",
                 "ollama.chat" => "ollama.chat",
                 "member.image" => "member.image",
