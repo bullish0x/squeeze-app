@@ -336,8 +336,9 @@ function renderRail() {
     : `<p class="muted">Checking which tier this computer is…</p>`;
   const archive = S.me?.archive;
   if (archive && Number.isSafeInteger(archive.done) && Number.isSafeInteger(archive.total) && archive.total > 0 && archive.done >= 0 && archive.done <= archive.total) {
-    const tenths = Number(BigInt(archive.done) * 1000n / BigInt(archive.total));
-    const percent = archive.done === archive.total ? "100%" : archive.done > 0 && tenths === 0 ? "<0.1%" : `${(tenths / 10).toFixed(1)}%`;
+    const total = BigInt(archive.total);
+    const units = Math.min(99999, Number((BigInt(archive.done) * 100000n + total / 2n) / total));
+    const percent = archive.done === archive.total ? "100%" : archive.done > 0 && units === 0 ? "<0.001%" : `${(units / 1000).toFixed(3)}%`;
     html += `<div class="runs"><h3>Archive progress</h3><p><strong>${esc(percent)}</strong> · ${archive.done.toLocaleString()} of ${archive.total.toLocaleString()} archive units verified</p>
       <progress max="${archive.total}" value="${archive.done}" aria-label="Verified archive units"></progress></div>`;
   } else if (archive === null) {

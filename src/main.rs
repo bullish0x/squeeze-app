@@ -813,9 +813,9 @@ fn archive_counts(archive: &Value) -> Option<(u64, u64)> {
 
 fn archive_percentage(done: u64, total: u64) -> String {
     if done == total { return "100%".into(); }
-    let tenths = u128::from(done) * 1000 / u128::from(total);
-    if done > 0 && tenths == 0 { return "<0.1%".into(); }
-    format!("{}.{:01}%", tenths / 10, tenths % 10)
+    let units = ((u128::from(done) * 100_000 + u128::from(total) / 2) / u128::from(total)).min(99_999);
+    if done > 0 && units == 0 { return "<0.001%".into(); }
+    format!("{}.{:03}%", units / 1000, units % 1000)
 }
 
 fn show(me: &Value) {
@@ -1861,8 +1861,10 @@ mod tests {
 
     #[test]
     fn archive_progress_does_not_round_to_complete_and_rejects_invalid_counts() {
-        assert_eq!(archive_percentage(9999, 10000), "99.9%");
-        assert_eq!(archive_percentage(1, 10000), "<0.1%");
+        assert_eq!(archive_percentage(9999, 10000), "99.990%");
+        assert_eq!(archive_percentage(1, 1_000_000), "<0.001%");
+        assert_eq!(archive_percentage(24_400, 55_584), "43.898%");
+        assert_eq!(archive_percentage(999_999, 1_000_000), "99.999%");
         assert_eq!(archive_percentage(100, 100), "100%");
         assert_eq!(archive_counts(&json!({"done":3,"total":2})), None);
         assert_eq!(archive_counts(&json!({"done":0,"total":0})), None);
