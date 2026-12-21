@@ -3,6 +3,10 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## Unreleased
+
+- Optional CPU image text supports macOS 15 and later on Intel and Apple silicon.
+
 ## 0.8.0
 
 - Optional CPU image text now supports Windows x64 and Linux x64 as well as Linux ARM64.
