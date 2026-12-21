@@ -60,13 +60,15 @@ select,input{background:var(--raised);padding:0 10px;border:1px solid var(--line
 #test{white-space:nowrap;font-size:11px;font-weight:bold;text-transform:uppercase;color:var(--accent)}
 .row,.stats{justify-content:space-between}
 .refresh,.link{color:var(--accent);min-height:42px;font-size:15px;gap:3px}
-.refresh{width:42px;margin-right:-9px;color:var(--soft)}
+.refresh{width:42px;color:var(--soft)}
 .link svg{width:17px}
 section>.row:first-child{margin-block:-8px}
 .score{font-size:16px;color:var(--accent);font-weight:700;white-space:nowrap}
 .score strong{margin-right:4px;color:var(--ink);font-size:48px;letter-spacing:-.05em}
 .totals{margin:12px 0;flex-wrap:wrap}
-#identity{font-size:14px;color:var(--muted);max-width:48%}
+#identity{font-size:14px;color:var(--muted);max-width:100%;overflow-wrap:anywhere}
+#pending-count{display:block;color:var(--accent);margin-top:10px}
+#controls{flex-wrap:wrap}
 .stats{color:var(--muted);font-size:14px}
 .stats b{display:block;font-size:21px;color:var(--ink);margin-bottom:2px}
 .archive,h3{padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
@@ -98,6 +100,8 @@ footer{padding:4px 2px}
 #status.warning{color:var(--accent)}
 #session-mode{display:flex;align-items:center;gap:4px;font-size:13px;font-weight:700;color:var(--accent);margin-top:4px}
 #session-mode svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#session-mode.foreground{color:var(--soft)}
+#session-mode.foreground svg{display:none}
 .background-pref{border-block:1px solid var(--line);padding:8px 0 15px;margin:14px 0}
 .background-pref label{display:flex;min-height:48px;cursor:pointer;margin:0;font-size:17px}
 .background-pref p{margin:0}
@@ -108,6 +112,8 @@ footer{padding:4px 2px}
 #background:checked:before{transform:translateX(20px);background:#171318}
 #background:disabled{cursor:default}
 #session-help{display:block;margin-top:5px}
+.waiting .scan{display:none}
+@media(max-width:350px){#controls{gap:6px}#controls .primary{padding:0 8px;font-size:14px}#controls time{font-size:12px}#controls #mode{font-size:13px}}
 #mini{padding-bottom:6px}
 @media(max-width:375px){.bar,main{padding-inline:10px}.bar{gap:4px}.brand{font-size:19px}.brand svg{width:27px}button.icon{width:38px;min-height:40px}section{padding:14px}h2{font-size:18px}#controls{gap:9px}.primary{padding:0 11px}.press{top:11%}#engine{font-size:13px}#mode{padding:0 4px}}
 @media(min-width:500px){.press{max-width:310px;top:0;right:-1%}#hero{padding:24px}}

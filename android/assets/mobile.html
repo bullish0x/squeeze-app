@@ -76,9 +76,10 @@
 <div class="row totals"><div class="score"><strong id="points"></strong> points</div><span id="identity"></span></div>
 <div class="stats">
 <div><b id="jobs"></b>Jobs done</div>
-<div><b id="submitted"></b>This session</div>
+<div><b id="submitted"></b><span id="session-caption">This session</span></div>
 <div><b id="rank"></b>This week</div>
 </div>
+<small id="pending-count" hidden></small>
 <div class="row archive"><b>Archive progress</b><strong id="progress"></strong></div>
 <progress id="meter" aria-label="Archive progress"></progress>
 <span id="count"></span>
@@ -100,16 +101,16 @@
 <div class="background-pref">
 <label class="row" for="background"><b>Background sessions</b>
 <input type="checkbox" role="switch" id="background" aria-describedby="background-help"></label>
-<p id="background-help">Keep matching when you leave the app. Allow notifications so you can tap Stop at any time.</p>
+<p id="background-help"></p>
 <small id="background-note"></small>
 </div>
 <label for="name">Public leaderboard name</label>
-<div class="row"><input id="name" placeholder="Optional" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false"><button id="save-name" class="primary">Save</button></div>
-<p>Save an empty name to use just your juicer tag.</p>
+<div class="row"><input id="name" placeholder="Optional" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-help"><button id="save-name" class="primary">Save</button></div>
+<p id="name-help"></p>
 <h3>Processing</h3>
 <p>Auto uses CPU for short matches. GPU uses WebGPU with CPU fallback. Credit is the same for accepted matches.</p>
 <h3>Battery &amp; temperature</h3>
-<p>Work stops with Battery Saver, moderate heat, a 38 °C battery or 20% charge when unplugged.</p>
+<p>Juicing stops if Battery Saver turns on, Android reports moderate heat, or the battery reaches 38&nbsp;°C. Unplugged sessions stop at 20% charge.</p>
 <button id="forget" class="link">Forget this phone</button>
 </section>
 <footer><div id="battery"></div><small id="session-help"></small></footer>

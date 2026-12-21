@@ -24,6 +24,8 @@ The APK is signed locally with the Android debug key. Keep that key outside the 
 
 ## Isolated device testing
 
+After building the private APK, run `python android/check_ui.py` with Python Playwright and Chromium installed. It renders the packaged interface offline with synthetic account data. The checks cover both themes, five widths, background permission state, session and review feedback, and delayed profile loading. Use a physical device for Android notification and lifecycle tests.
+
 `python android/build.py --test` produces `target/squeeze-android-test.apk` with a separate application ID and separate storage. The test build uses only `http://127.0.0.1:18791`. Forward this device port with ADB reverse to an isolated local Hub configured with browser matching enabled. Expose only the participant endpoints. Keep sync endpoints, the Archive and test controls off the phone.
 
 Test each engine with a known public matching packet. Confirm the lease is returned on interruption and the job can be claimed again. Check the result against the Archive matcher. Before review, points must remain unchanged. Import the receipt twice and replay the impact event. Confirm one credit in history and on the weekly board. Check battery and heat cutoffs, reset any simulated battery state, and remove the temporary port mapping.

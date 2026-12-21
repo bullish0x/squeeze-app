@@ -33,7 +33,8 @@ public final class MainActivity extends Activity {
     private boolean loaded, boardRequested, checking, connected;
     private Boolean matchingOpen;
     private boolean light, joined, busy, fetching, foreground, destroyed;
-    private boolean background, watchingPower;
+    private boolean background, watchingPower, waiting;
+    private static final long REVIEW_WINDOW_MS = 300_000;
     private static final int ASK_NOTIFICATIONS = 36;
     private volatile boolean running;
     private int submitted, battery = -1, heat, temperature;
@@ -174,6 +175,7 @@ public final class MainActivity extends Activity {
         if (background && !SessionService.available(this)) {
             stop("Stopped because notifications are disabled.");
             setBackground(false);
+            say("Background sessions are off. Allow notifications in Android Settings to enable them.");
         }
         if (!watchingPower) {
             heat = power.getCurrentThermalStatus();
@@ -186,6 +188,8 @@ public final class MainActivity extends Activity {
         }
         render();
         if (joined) {
+            // Recheck receipts after sleep, including sessions submitted while the UI was paused.
+            reviewUntil = SystemClock.elapsedRealtime() + REVIEW_WINDOW_MS;
             boardRequested = boardVisible;
             refresh();
             scheduleFollowup();
@@ -218,7 +222,7 @@ public final class MainActivity extends Activity {
     private void enableBackground() {
         boolean allowed = SessionService.available(this);
         setBackground(allowed);
-        say(allowed ? "Background sessions enabled. Tap Start when ready."
+        say(allowed ? "Ready when you are."
                 : "Allow notifications in Android Settings to run in the background.");
     }
 
@@ -274,6 +278,7 @@ public final class MainActivity extends Activity {
         generation++;
         end = SystemClock.elapsedRealtime() + MATCH_MS;
         running = true;
+        waiting = true;
         if (background && !SessionService.start(this,end,this::stop)) {
             stop("Could not start the session notification.");
             return;
@@ -294,6 +299,7 @@ public final class MainActivity extends Activity {
     private void stop(String why) {
         if (!running) return;
         running = false;
+        waiting = false;
         if (background) SessionService.stop(this);
         if (!foreground) unwatch();
         generation++;
@@ -323,6 +329,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     if (job == null) {
+                        waiting = true;
                         String reason = response.optString("reason");
                         if (reason.equals("waiting for approval")) { stop("Waiting for Hub approval."); return; }
                         if (reason.contains("isn't open")) { stop("Matching is closed at the Hub."); return; }
@@ -331,6 +338,7 @@ public final class MainActivity extends Activity {
                         later(gen, Math.max(10, response.optInt("retry_after", 30)));
                         return;
                     }
+                    waiting = false;
                     lease = job.optString("lease_id", "");
                     String id = job.optString("id", "");
                     JSONObject input = job.optJSONObject("input");
@@ -369,7 +377,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     // A receipt can race Stop. It still belongs to this account.
-                    reviewUntil = SystemClock.elapsedRealtime() + 120000;
+                    reviewUntil = SystemClock.elapsedRealtime() + REVIEW_WINDOW_MS;
                     if (gen == generation || (!running && gen + 1 == generation)) submitted++;
                     if (current(gen)) {
                         lease = null;
@@ -396,6 +404,7 @@ public final class MainActivity extends Activity {
             if (err.status == 429) {
                 nextAllowed = SystemClock.elapsedRealtime() + Math.max(1, err.retryAfter) * 1000L;
                 if (lease != null) { stop("Hub busy. Job returned. Try again later."); return; }
+                waiting = true;
                 say("Hub busy. Waiting to retry.");
                 later(gen, Math.max(1, err.retryAfter));
                 return;
@@ -513,7 +522,9 @@ public final class MainActivity extends Activity {
                         reviewUntil = rankingDue = nextAllowed = 0;
                         scheduleFollowup();
                     }
-                    status = joined ? "Ready when you are." : "Juicer removed from this phone.";
+                    status = action.equals("name") ? (value.isEmpty() ? "Public name removed." : "Leaderboard name saved.")
+                        : joined ? "Ready when you are." : "Juicer removed from this phone.";
+                    if (action.equals("name")) rankingDue = SystemClock.elapsedRealtime() + 36000;
                     render();
                     if (joined) refresh(); else checkHub();
                 });
@@ -559,7 +570,7 @@ public final class MainActivity extends Activity {
                 if (!joined || running || busy || !(raw instanceof Boolean)) return;
                 if (!(Boolean)raw) {
                     setBackground(false);
-                    say("Matching stops when you leave the app.");
+                    say("Ready when you are.");
                 } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
                         checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                         != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -581,7 +592,7 @@ public final class MainActivity extends Activity {
                 render();
                 break;
             case "start": start(); break;
-            case "stop": stop("Stopped. Refresh for new credit."); break;
+            case "stop": stop("Session stopped."); break;
             case "refresh": if (joined) refresh(); else checkHub(); break;
             case "board":
                 boardVisible = joined && !Boolean.FALSE.equals(raw);
@@ -655,7 +666,7 @@ public final class MainActivity extends Activity {
                 .put("connected",connected).put("online",connected).put("checking",checking)
                 .put("matchingOpen",matchingOpen == null ? JSONObject.NULL : matchingOpen)
                 .put("fetching",fetching)
-                .put("background",background)
+                .put("background",background).put("waiting",waiting)
                 .put("joined",joined).put("running",running).put("busy",busy).put("light",light)
                 .put("mode",mode).put("route",route).put("status",status)
                 .put("submitted",submitted).put("remaining",running ? remaining() : "05:00")

@@ -23,6 +23,12 @@
   };
   const send = (cmd, value) => window.Native.send(JSON.stringify({cmd, value}));
   const bind = (id, action) => $(id).addEventListener("click", action);
+  const nameChanged = () => $("name").value.trim() !== (state.me?.username || "");
+  function nameControls() {
+    const locked = !state.me || state.busy || state.running;
+    $("name").disabled = !!locked;
+    $("save-name").disabled = !!locked || !nameChanged();
+  }
   const valid = n => Number.isSafeInteger(n) && n >= 0;
   const number = n => valid(n) ? n.toLocaleString() : "–";
   const rank = n => valid(n) && n > 0 ? "#" + n : "–";
@@ -138,7 +144,14 @@
     show("test", s.testing);
     show("mode", !running);
     for (const id of ["settings", "board"]) $(id).setAttribute("aria-pressed", String(page === id));
-    for (const id of ["join","save-name","forget","name","code"]) $(id).disabled = s.busy || running;
+    for (const id of ["join","forget","code"]) $(id).disabled = s.busy || running;
+    if (page === "settings") {
+      if (!prev?.me || $("name").value === (prev.me.username || "")) $("name").value = me?.username || "";
+      nameControls();
+      text("name-help", me ? "Shown as " + identity(me.username, me.tag) +
+        ". Use 3–20 letters, numbers or underscores. Clear and save to show only your tag." :
+        "Waiting for your Hub profile…");
+    }
     $("start").disabled = !!s.busy || s.safe === false;
     $("mode").value = s.mode || "auto";
     text("timer", s.remaining || "05:00");
@@ -147,16 +160,25 @@
     const background = joined && s.background === true;
     $("background").checked = background;
     $("background").disabled = !!s.busy || running;
-    show("session-mode", background);
-    text("session-label", running ? "Background enabled" : "Background on");
+    show("session-mode", joined);
+    $("session-mode").classList.toggle("foreground", !background);
+    text("session-label", background ? "Background on" : "Keep app open");
+    const help = background
+      ? "You can switch apps or lock your phone. Tap Stop in the notification to end the session."
+      : "Keep The Squeeze open. Switching apps or locking your phone stops the session.";
+    text("background-help", help);
     text("background-note", running ? "Stop this session to change the setting." :
-      background ? "On · You still start each session yourself." : "Off · Matching stops when you leave the app.");
-    text("session-help", background
-      ? "Sessions last up to five minutes. Tap Stop in the notification to end a session early."
-      : "Keep the app open while juicing. Leaving the app stops a foreground session.");
-    text("state", !joined ? "Welcome" : unsafe ? "On hold" : running ? "Juicing now" : "Ready");
-    text("title", !joined ? "GM,\njuicer." : unsafe ? "Juicing\non hold" : running ? "Matching\narchives" : "Ready to\njuice");
-    text("engine", !joined ? "Archive matching" : (s.route || (s.mode === "gpu" ? "GPU" : "CPU")) + " · Archive");
+      background ? "On · You start each five-minute session." : "Off · Background sessions require notifications.");
+    show("session-help", joined && page !== "settings");
+    text("session-help", help);
+    text("session-caption", !running && s.submitted > 0 ? "Last session" : "This session");
+    const waiting = running && s.waiting;
+    document.body.classList.toggle("waiting", !!waiting);
+    text("state", !joined ? "Welcome" : unsafe ? "On hold" : waiting ? "In queue" : running ? "Juicing now" : "Ready");
+    text("title", !joined ? "GM,\njuicer." : unsafe ? "Juicing\non hold" : waiting ? "Waiting for\nwork" : running ? "Matching\narchives" : "Ready to\njuice");
+    const engine = running && s.route || (s.mode === "gpu" ? "GPU" : "CPU");
+    text("engine", !joined ? "Archive matching" : engine + (running && s.submitted && engine !== "CPU fallback" ?
+      " · " + number(s.submitted) + " submitted" : " · Archive"));
     $("status").classList.toggle("warning", !!unsafe);
     text("status", unsafe || s.status || "");
     text("battery", s.batteryText || "");
@@ -167,6 +189,9 @@
     text("identity", me ? identity(me.username, me.tag) : "");
     text("jobs", number(me?.jobs_done));
     text("submitted", number(s.submitted));
+    const pending = me?.quality?.pending;
+    show("pending-count", valid(pending) && pending > 0);
+    text("pending-count", number(pending) + (pending === 1 ? " job" : " jobs") + " awaiting archive review");
     text("rank", rank(me?.week?.rank));
     archive(me?.archive);
     entries(me?.history);
@@ -207,6 +232,7 @@
   bind("theme", () => send("theme", !state.light));
   bind("join", () => send("join", $("code").value.trim()));
   bind("get-code", () => send("getCode"));
+  $("name").oninput = nameControls;
   bind("save-name", () => send("name", $("name").value.trim()));
   bind("forget", () => send("forget"));
   bind("start", () => send("start"));
