@@ -32,90 +32,55 @@
         <div class="strap">the Tang Gang's pool</div>
       </div>
     </div>
+    <nav class="blend" aria-label="Workspace">
+      <button id="btn-overview" type="button">Overview</button>
+      <button id="btn-history" type="button">History</button>
+      <button id="btn-computer" type="button">This computer</button>
+    </nav>
     <div class="bar-right">
       <div class="chip" id="chip" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="chip-text">Ready</span></div>
-      <button class="ghost" id="btn-guide" type="button"><svg><use href="#i-info"/></svg>How it works</button>
-      <button class="ghost" id="btn-settings" type="button"><svg><use href="#i-sliders"/></svg>Settings</button>
+      <button id="btn-theme" class="blend ghost" type="button" aria-label="Switch theme" title="Switch theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12l2 2M4 20l2-2M18 6l2-2"/></svg>
+      </button>
+      <button class="ghost" aria-label="How it works" title="How it works" id="btn-guide" type="button"><svg><use href="#i-info"/></svg></button>
+      <button class="ghost" aria-label="Settings" title="Settings" id="btn-settings" type="button"><svg><use href="#i-sliders"/></svg></button>
       <button class="ghost" id="btn-skip" type="button" hidden>Skip the guide</button>
     </div>
   </header>
   <div id="update-banner" class="update-banner" hidden role="status"></div>
 
   <main class="body">
-    <!-- Left: the stage. The press is an animated SVG scene; the words and the counter sit on the orange. -->
     <section class="stage" id="stage" aria-label="What this computer is doing">
       <div class="press">
-        <svg class="scene" id="scene" viewBox="38 160 530 272" preserveAspectRatio="xMidYMax meet" data-mode="0" aria-hidden="true">
-          <defs>
-            <radialGradient id="g-rind" gradientUnits="userSpaceOnUse" cx="-16" cy="-18" r="77"><stop offset="0" stop-color="#ffc070"/><stop offset=".55" stop-color="#ffa23c"/><stop offset="1" stop-color="#f5891e"/></radialGradient>
-            <radialGradient id="g-dome" gradientUnits="userSpaceOnUse" cx="-36" cy="-70" r="141"><stop offset="0" stop-color="#ffc070"/><stop offset=".55" stop-color="#ffa23c"/><stop offset="1" stop-color="#f5891e"/></radialGradient>
-            <linearGradient id="g-juice" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="110"><stop offset="0" stop-color="#ffc845"/><stop offset="1" stop-color="#ffae2b"/></linearGradient>
-            <path id="p-dome" d="M-100 0C-100 -58 -56 -104 0 -104C56 -104 100 -58 100 0Z"/>
-            <clipPath id="c-dome"><use href="#p-dome"/></clipPath>
-            <path id="p-reamer" d="M-54 4Q-59 4 -56.3 .2L-8 -73Q0 -86 8 -73L56.3 .2Q59 4 54 4Z"/>
-            <clipPath id="c-reamer"><use href="#p-reamer"/></clipPath>
-            <path id="p-glass" d="M-51 -104L51 -104Q54 -104 53.7 -101L45.9 -11Q45 0 34 0L-34 0Q-45 0 -45.9 -11L-53.7 -101Q-54 -104 -51 -104Z"/>
-            <clipPath id="c-glass"><path d="M-52 -102L52 -102L44 -12Q43 -2 33 -2L-33 -2Q-43 -2 -44 -12Z"/></clipPath>
-            <g id="orange">
-              <rect x="-3" y="-51" width="6" height="12" rx="3" fill="#111114"/>
-              <circle r="44" fill="url(#g-rind)" stroke="#111114" stroke-width="4"/>
-              <g fill="#ee8420"><ellipse cx="14" cy="10" rx="2.5" ry="2"/><ellipse cx="-6" cy="22" rx="2.5" ry="2"/><circle cx="24" cy="-12" r="2"/></g>
-              <ellipse cx="-15" cy="-17" rx="8.5" ry="5" transform="rotate(-34.4 -15 -17)" fill="#fff" fill-opacity=".7"/>
-              <ellipse cx="13" cy="-47" rx="14" ry="6.5" transform="rotate(-28.6 13 -47)" fill="#2fa24f" stroke="#111114" stroke-width="3"/>
-            </g>
-          </defs>
-          <g class="wheel-at" transform="translate(476 96)"><g class="wheel"><g fill="none" stroke="#e96c12" stroke-width="4"><circle r="226"/><circle r="192"/><circle r="22"/></g><g fill="#e96c12"><rect x="-2" y="-188" width="4" height="376" transform="rotate(0)"/><rect x="-2" y="-188" width="4" height="376" transform="rotate(45)"/><rect x="-2" y="-188" width="4" height="376" transform="rotate(90)"/><rect x="-2" y="-188" width="4" height="376" transform="rotate(135)"/></g></g></g>
-          <ellipse cx="484" cy="419" rx="60" ry="5" fill="#e96c12"/>
-          <ellipse cx="250" cy="422" rx="118" ry="6.5" fill="#e96c12"/>
-          <g transform="translate(0 418)"><g class="o o-c"><g class="sh"><ellipse cy="2" rx="40" ry="5" fill="#e96c12"/><g transform="translate(0 -44)"><g class="hop"><g class="roll"><use href="#orange"/></g></g></g></g></g><g class="o o-b"><g class="sh"><ellipse cy="2" rx="40" ry="5" fill="#e96c12"/><g transform="translate(0 -44)"><g class="hop"><g class="roll"><use href="#orange"/></g></g></g></g></g><g class="o o-a"><g class="sh"><ellipse cy="2" rx="40" ry="5" fill="#e96c12"/><g transform="translate(0 -44)"><g class="hop"><g class="roll"><use href="#orange"/></g></g></g></g></g></g>
-          <rect x="150" y="405" width="200" height="16" rx="8" fill="#111114"/>
-          <rect x="170" y="329" width="160" height="82" rx="24" fill="#26262c" stroke="#111114" stroke-width="4"/>
-          <rect x="194" y="339" width="112" height="6" rx="3" fill="#fff" fill-opacity=".15"/>
-          <circle class="light" cx="250" cy="384" r="7.5" stroke="#000" stroke-width="2.5"/>
-          <path d="M346 292L407 296L407 306L342 316Z" fill="#f4f4f6" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
-          <path d="M140 284L360 284Q364 284 362 288L342 321Q336 332 322 332L178 332Q164 332 158 321L138 288Q136 284 140 284Z" fill="#e4e4e8" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
-          <ellipse class="pool" cx="250" cy="297" rx="95" ry="6" fill="#ffc23d"/>
-          <rect x="131" y="279" width="238" height="12" rx="6" fill="#f4f4f6" stroke="#111114" stroke-width="4"/>
-          <g transform="translate(250 284)">
-            <use href="#p-reamer" fill="#fff"/>
-            <g clip-path="url(#c-reamer)"><g class="ridges" fill="#d4d4da"><rect x="-90" y="-105" width="4" height="110"/><rect x="-68" y="-105" width="4" height="110"/><rect x="-46" y="-105" width="4" height="110"/><rect x="-24" y="-105" width="4" height="110"/><rect x="-2" y="-105" width="4" height="110"/><rect x="20" y="-105" width="4" height="110"/><rect x="42" y="-105" width="4" height="110"/><rect x="64" y="-105" width="4" height="110"/><rect x="86" y="-105" width="4" height="110"/><rect x="108" y="-105" width="4" height="110"/><rect x="130" y="-105" width="4" height="110"/><rect x="152" y="-105" width="4" height="110"/><rect x="174" y="-105" width="4" height="110"/></g></g>
-            <use href="#p-reamer" fill="none" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
-          </g>
-          <g class="stream" fill="none" stroke-linecap="round">
-            <path class="s-ink" d="M404 301C447.5 307.6 470.9 338 480 381" pathLength="1" stroke="#111114" stroke-width="14"/>
-            <path class="s-juice" d="M404 301C447.5 307.6 470.9 338 480 381" pathLength="1" stroke="#ffc23d" stroke-width="7"/>
-            <path class="s-glint" d="M404 301C447.5 307.6 470.9 338 480 381" stroke="#fff1c2" stroke-width="2.5" stroke-dasharray="9 15"/>
-          </g>
-          <g transform="translate(484 414)">
-            <use href="#p-glass" fill="#fff" fill-opacity=".35"/>
-            <g transform="translate(16 -80) rotate(11.46)"><rect x="-6" y="-75" width="12" height="150" rx="5" fill="#fff" stroke="#111114" stroke-width="3.5"/><g fill="#ff7d1c"><rect x="-5.5" y="-64.5" width="11" height="9"/><rect x="-5.5" y="-40.5" width="11" height="9"/><rect x="-5.5" y="-16.5" width="11" height="9"/><rect x="-5.5" y="7.5" width="11" height="9"/><rect x="-5.5" y="31.5" width="11" height="9"/><rect x="-5.5" y="55.5" width="11" height="9"/></g></g>
-            <g clip-path="url(#c-glass)"><g class="level" id="level">
-              <rect x="-60" y="0" width="120" height="140" fill="url(#g-juice)"/>
-              <g class="pulp" fill="#ffe08a"><circle cx="-26" cy="14" r="2.5"/><circle cx="8" cy="24" r="2"/><circle cx="28" cy="40" r="2.5"/><circle cx="-10" cy="54" r="2"/><circle cx="-26" cy="74" r="2.5"/><circle cx="8" cy="84" r="2"/><circle cx="28" cy="100" r="2.5"/><circle cx="-10" cy="114" r="2"/><circle cx="-26" cy="134" r="2.5"/><circle cx="8" cy="144" r="2"/><circle cx="28" cy="160" r="2.5"/><circle cx="-10" cy="174" r="2"/></g>
-              <rect x="-60" y="-1.75" width="120" height="3.5" fill="#111114"/>
-              <ellipse class="splash" id="splash" rx="43" ry="7" fill="none" stroke="#fff" stroke-width="3" opacity="0"/>
-            </g></g>
-            <path d="M-38 -88L-32 -20" stroke="#fff" stroke-opacity=".8" stroke-width="5" stroke-linecap="round"/>
-            <use href="#p-glass" fill="none" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
-          </g>
-          <g transform="translate(250 272)"><g class="half"><g class="bob"><g class="twist" id="twist">
-            <rect x="-98" y="9.5" width="196" height="9" rx="4" fill="#ffb45e" stroke="#111114" stroke-width="3.5"/>
-            <rect x="-105" y="0" width="210" height="10" rx="5" fill="#fff" stroke="#111114" stroke-width="3.5"/>
-            <use href="#p-dome" fill="url(#g-dome)"/>
-            <g clip-path="url(#c-dome)"><g class="pores" fill="#ee8420"><ellipse cx="-160" cy="-30" rx="3.5" ry="2.5"/><ellipse cx="-120" cy="-64" rx="3" ry="2.5"/><ellipse cx="-80" cy="-36" rx="3.5" ry="2.5"/><ellipse cx="-40" cy="-80" rx="3" ry="2.5"/><ellipse cx="0" cy="-30" rx="3.5" ry="2.5"/><ellipse cx="40" cy="-64" rx="3" ry="2.5"/><ellipse cx="80" cy="-36" rx="3.5" ry="2.5"/><ellipse cx="120" cy="-80" rx="3" ry="2.5"/><ellipse cx="160" cy="-30" rx="3.5" ry="2.5"/><ellipse cx="200" cy="-64" rx="3" ry="2.5"/><ellipse cx="240" cy="-36" rx="3.5" ry="2.5"/><ellipse cx="280" cy="-80" rx="3" ry="2.5"/></g></g>
-            <path d="M-74 -26C-65 -46.1 -51.8 -85.5 -30 -82" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="7" stroke-linecap="round"/>
-            <use href="#p-dome" fill="none" stroke="#111114" stroke-width="4" stroke-linejoin="round"/>
-          </g></g></g></g>
-          <g class="spray" id="spray" transform="translate(250 196)" opacity="0"><g class="drop"><ellipse rx="6.5" ry="8" fill="#ffc23d" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="5" ry="6" fill="#ffd86b" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="7" ry="8.5" fill="#ffc23d" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="5.5" ry="6.5" fill="#fff" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="7.5" ry="9" fill="#ffc23d" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="5" ry="6" fill="#ffd86b" stroke="#111114" stroke-width="2.5"/></g><g class="drop"><ellipse rx="6.5" ry="8" fill="#ffc23d" stroke="#111114" stroke-width="2.5"/></g></g>
-        </svg>
-        <div class="pop" id="pop" aria-hidden="true"><svg><use href="#i-drop"/></svg>+1 orange</div>
+        <svg class="scene" id="scene" viewBox="0 0 450 280" aria-hidden="true">
+<defs><g id="spark" fill="#fff9da"><path d="M0-18Q2-2 14 0Q2 2 0 18Q-2 2-14 0Q-2-2 0-18"/></g><path id="seg" d="M5-6L8-46Q8-55 16-52Q32-47 42-34Q46-29 40-25L9-4Q5-2 5-6" fill="#ff8420"/></defs>
+<circle cx="223" cy="140" r="136" fill="#ff9123" opacity=".09"/><circle cx="223" cy="140" r="117" fill="none" stroke="#ffad55" stroke-dasharray="1 6"/>
+<path d="M57 55V31H81 M353 31H377V55 M57 223V247H81 M353 247H377V223" fill="none" stroke="#ff9740" stroke-width="2"/>
+<ellipse cx="226" cy="243" rx="128" ry="10" fill="#3c1a0b" opacity=".42"/><use href="#spark" x="100" y="68"/><use href="#spark" x="385" y="117"/><use href="#spark" transform="translate(55 176) scale(.6)"/>
+<g stroke="#242217" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(300 78) rotate(9)"><path d="M0 0l18-50 48-8" fill="none" stroke-width="17"/><path d="M0 0l18-50 48-8" fill="none" stroke="#fffbef" stroke-width="9"/><path d="M6-18l9-1M12-36l9-1M30-47l-4-8M49-50l-4-8" stroke="#ff6743"/></g>
+<path d="M210 75H359L340 225Q338 242 322 242H247Q230 242 228 225Z" fill="#fff8e1"/>
+<path d="M222 109Q255 99 285 109T347 109L331 220Q330 231 318 231H250Q239 231 238 220Z" stroke="none" fill="#ffab00"/>
+<path d="M314 117L301 208Q297 220 280 221H318Q330 221 331 210L345 110Z" fill="#ff870e" stroke="none"/>
+<rect x="204" y="67" width="161" height="16" rx="8" fill="#fffdf2"/>
+<path d="M233 95l6 48" stroke="#fff" stroke-width="7"/>
+<path d="M252 149q6-14 14 0M303 149q6-14 14 0" fill="none"/><path d="M272 160h25q-2 17-13 17t-12-17" fill="#28251b"/><path d="M278 172q7-6 13 0q-7 8-13 0" fill="#ff9572" stroke="none"/>
+<g transform="translate(168 175) rotate(-11)">
+<path d="M3-61Q-6-121-52-118Q-41-67 3-61Z" fill="#3a9764"/><path d="M3-61Q18-114 62-94Q47-60 3-61Z" fill="#65bc54"/>
+<circle r="72" fill="#ff7613"/><circle r="60" fill="#fff5ce" stroke="none"/>
+<g stroke="none"><use href="#seg"/><use href="#seg" transform="rotate(45)"/><use href="#seg" transform="rotate(90)"/><use href="#seg" transform="rotate(135)"/><use href="#seg" transform="rotate(180)"/><use href="#seg" transform="rotate(225)"/><use href="#seg" transform="rotate(270)"/><use href="#seg" transform="rotate(315)"/></g>
+<path d="M-48-19H-6Q-7 10-26 10T-48-19M48-19H6Q7 10 26 10T48-19" fill="#242217"/><path d="M-15-14H15M-57-18h9M57-18h-9"/><path d="M-35-4l9-9M17-4l9-9" stroke="#fff7cc"/><path d="M-12 18Q0 33 13 18" fill="none"/>
+</g><path d="M83 118l-15-10M95 103L86 84M76 137l-18-1" fill="none"/>
+</g></svg>
+        <span class="scan" aria-hidden="true"></span>
+        <div class="pop" id="pop" aria-hidden="true"><svg><use href="#i-drop"/></svg>Submitted</div>
       </div>
 
       <div class="stage-top">
         <div class="stage-words" id="words-main">
+          <div id="blend-state"></div>
           <h1 class="headline" id="headline">Ready</h1>
           <p class="detail" id="detail"></p>
-          <p class="detail" id="receipt" role="status" hidden></p>
           <div class="meter" id="meter" hidden><div class="meter-fill" id="meter-fill"></div></div>
         </div>
 
@@ -131,16 +96,9 @@
       </div>
 
       <div class="stage-foot">
-        <div class="standing" id="standing"></div>
-
-        <!-- Main: the counter -->
         <div class="counter" id="counter">
-          <div class="tallies">
-            <div class="tally"><span class="num" id="t-session">0</span><span class="lbl">jobs this session</span></div>
-            <div class="tally"><span class="num" id="t-all">–</span><span class="lbl" id="t-all-label">jobs all time</span></div>
-            <div class="tally"><span class="num" id="t-hours">–</span><span class="lbl">hours given</span></div>
-          </div>
           <button class="go" id="btn-go" type="button"><svg><use href="#i-play"/></svg><span id="go-label">Start squeezing</span></button>
+          <span id="blend-elapsed" title="Session time"></span>
         </div>
 
         <!-- Join -->
@@ -166,18 +124,53 @@
       </div>
     </section>
 
-    <!-- Right: this computer, its tier and what it runs, and its activity. -->
+    <section class="blend panel contribution">
+      <h2>Your contribution</h2>
+      <div class="score"><strong id="blend-points">–</strong> points</div>
+      <div class="blend-stats">
+        <div><b id="blend-jobs">–</b>Jobs done</div>
+        <div><b id="blend-hours">–</b>Time given</div>
+        <div><b id="blend-rank">–</b>This week</div>
+      </div>
+      <div class="blend-progress">
+        <div class="panel-head"><b>Archive progress</b><b id="blend-progress">–</b></div>
+        <progress id="blend-meter" aria-label="Archive progress"></progress>
+        <span id="blend-count"></span>
+      </div>
+    </section>
+    <section class="blend panel history">
+      <div class="panel-head">
+        <h2 id="blend-title">Recent contributions</h2>
+        <button id="btn-more" type="button">View all →</button>
+        <select class="field" id="blend-filter" aria-label="Filter contributions" hidden>
+          <option value="all">All statuses</option>
+          <option value="accepted">Accepted</option>
+          <option value="pending">Pending review</option>
+          <option value="returned">Returned</option>
+          <option value="failed">Failed</option>
+          <option value="direct">Credited</option>
+          <option value="legacy">Historical</option>
+        </select>
+      </div>
+      <div id="blend-list"></div>
+      <p id="receipt" role="status" hidden></p>
+      <section id="impact" hidden></section>
+    </section>
+    <section class="blend panel lanes">
+      <h2>Archive work by type</h2>
+      <div id="blend-lanes"></div>
+    </section>
+    <footer class="blend summary">
+      <div class="standing" id="standing"></div>
+      <div><b id="t-session">0</b> jobs this session</div>
+    </footer>
+
     <section class="rail" id="rail-main">
       <div class="rail-head">
-        <h2>This computer <button class="tip" type="button" aria-label="About tiers"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="tip-text" role="tooltip">The more memory your graphics card has, the higher your tier. You take every job at your tier and below. No card still checks links.</span></button></h2>
+        <h2>This computer <button class="tip" type="button" aria-label="About tiers"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="tip-text" role="tooltip">The more memory your graphics card has, the higher your tier. You take every job at your tier and below. CPU-only computers can check links, match fingerprints and read image text.</span></button></h2>
         <div class="gpu" id="gpu" hidden><svg><use href="#i-chip"/></svg><span id="gpu-name"></span></div>
       </div>
       <div class="card tiers" id="tiers"><p class="muted">Checking which tier this computer is…</p></div>
-      <section id="impact" hidden></section>
-      <details class="card" id="contribution-history" hidden>
-        <summary>Recent contributions</summary>
-        <div id="contribution-entries"></div>
-      </details>
       <div class="rail-head activity-head">
         <h2>Activity <button class="tip" type="button" aria-label="About activity"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="tip-text" role="tooltip">What this computer did, newest first. Filled dots are submitted jobs. It never leaves this computer.</span></button></h2>
         <div class="pill" id="today"></div>

@@ -1,6 +1,6 @@
 # Optional CPU image text
 
-The Squeeze can run a locally installed RapidOCR helper in CPU or Both mode on Windows x64 and Linux x64 or ARM64.
+The Squeeze can run a locally installed RapidOCR helper in CPU or Both mode on Windows x64, Linux x64 or ARM64, and macOS 15 or later (Intel or Apple silicon).
 Linux needs glibc 2.28 or newer for the locked wheels. A Raspberry Pi needs a 64-bit Linux install. The normal
 Squeeze installer never sets up Python or opts you in.
 
@@ -29,10 +29,13 @@ The app launches the venv's `python.exe` directly. It accepts paths with spaces,
 against the supplied hashes, and records hashes for `pyvenv.cfg`, the redirected base `python.exe`, and the base
 `python312.dll`. A batch file, executable alias, or Python wrapper is unnecessary.
 
-## Linux x64 or ARM64
+## Linux x64 or ARM64 and macOS
 
 ```sh
 runner="$HOME/.local/share/squeeze-rapidocr"
+if [ "$(uname -s)" = Darwin ]; then
+  runner="$HOME/Library/Application Support/Squeeze RapidOCR"
+fi
 mkdir -p "$runner"
 chmod 700 "$runner"
 uv venv --python 3.12 "$runner/.venv"
@@ -40,12 +43,21 @@ python="$runner/.venv/bin/python"
 uv pip install --python "$python" --require-hashes --only-binary :all: --no-deps -r packaging/rapidocr-requirements.txt
 helper="$runner/rapidocr.py"
 install -m 600 packaging/rapidocr.py "$helper"
-python_sha=$(sha256sum "$python" | cut -d ' ' -f 1)
-helper_sha=$(sha256sum "$helper" | cut -d ' ' -f 1)
+if [ "$(uname -s)" = Darwin ]; then
+  python_sha=$(shasum -a 256 "$python" | cut -d ' ' -f 1)
+  helper_sha=$(shasum -a 256 "$helper" | cut -d ' ' -f 1)
+else
+  python_sha=$(sha256sum "$python" | cut -d ' ' -f 1)
+  helper_sha=$(sha256sum "$helper" | cut -d ' ' -f 1)
+fi
 squeeze mode cpu
 squeeze rapid-ocr on "$python" "$python_sha" "$helper" "$helper_sha"
 squeeze status
 ```
+
+On macOS, use native CPython 3.12 for your Mac. OpenCV's locked wheels require macOS 15 or later.
+The wheel lock selects ONNX Runtime 1.23.2 for Intel macOS and 1.32.0 everywhere else.
+Both runtimes use the same verified RapidOCR model files.
 
 Existing Linux ARM64 installs configured with the older executable helper continue to work. To move to the new
 setup, run the steps above. The same wheel lock supplies the headless OpenCV package for its `cv2` module.

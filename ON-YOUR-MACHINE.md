@@ -20,7 +20,7 @@ network can connect to it.
 | `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |
 | Public `https://` websites | Link-check jobs (any computer, including CPU-only) | One `HEAD` request to see whether an archived link still works |
 
-The optional Windows x64 or Linux x64/ARM64 CPU image-text runner reads a JPEG from the existing hub media connection and sends the
+The optional CPU image-text runner for Windows x64, Linux x64/ARM64, and macOS 15+ (Intel/Apple silicon) reads a JPEG from the existing hub media connection and sends the
 recognized text to the existing result endpoint. An owner-installed pinned helper reads and writes via pipes.
 The app passes no credentials or environment, writes no OCR input or output files, and never installs Python,
 dependencies or models. The optional operator setup is described in [CPU OCR](CPU-OCR.md).
@@ -34,7 +34,7 @@ CPU archive matching compares small, opaque fingerprint sets in memory. It retur
 - `GET /v1/needs` for the models your tier uses
 - `POST /v1/jobs/next`, then `GET /v1/jobs/{id}/input`, `GET /v1/media/{id}`, `POST /v1/jobs/{id}/heartbeat` and `POST /v1/jobs/{id}/result` to do a job
 - `GET /v1/runner/catalog` for the list of pinned picture models
-- One WebSocket, `wss://…/v1/lane`, for "Ask the archive" questions while you squeeze
+- One WebSocket, `wss://â€¦/v1/lane`, for "Ask the archive" questions while you squeeze
 
 What it sends about your computer: the graphics card's name, memory and type (CUDA, ROCm, Metal, Vulkan or
 none), the processor's thread count, the amount of memory, the operating system, and the names of the Ollama
@@ -70,7 +70,7 @@ carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sen
   `webview/` (the window's own browser data).
 - **Downloads folder:** `runners/`, `models/`, `downloads/` and `catalog.json`. Empty unless you switch on
   Pictures or Upscaling.
-- **Temporary folder:** one `squeeze-j…` folder per picture job, deleted when the job ends (and swept on the next
+- **Temporary folder:** one `squeeze-jâ€¦` folder per picture job, deleted when the job ends (and swept on the next
   start). While installing Ollama, its installer is downloaded there and deleted afterwards.
 - **Windows:** the first time it opens, the app copies itself to `%LOCALAPPDATA%\Programs\TangGangSqueeze` and
   adds "The Squeeze" to the Start menu and the desktop. A later download updates that same copy when you run it.
@@ -102,13 +102,13 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
 
 | Setting | Default | Where to change it |
 |---|---|---|
-| Archive work | **On** | Settings → What I squeeze → Archive |
-| CPU image text (Windows x64, Linux x64/ARM64) | Off | `squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256`, with the operator-installed helper and CPU or Both mode. |
-| CPU archive matching | Off | Settings → What I squeeze or `squeeze archive-matching on`. Uses CPU/Both mode when Archive is enabled. |
-| Answer Ask questions (Mid GPU and up) | **On** | Settings → Answer Ask questions |
+| Archive work | **On** | Settings â†’ What I squeeze â†’ Archive |
+| CPU image text (Windows x64, Linux x64/ARM64, macOS 15+ Intel/Apple silicon) | Off | `squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256`, with the operator-installed helper and CPU or Both mode. |
+| CPU archive matching | Off | Settings â†’ What I squeeze or `squeeze archive-matching on`. Uses CPU/Both mode when Archive is enabled. |
+| Answer Ask questions (Mid GPU and up) | **On** | Settings â†’ Answer Ask questions |
 | Start Ollama if it isn't running | **On** | Settings |
 | Pause on battery, pause for games | **On** | Settings |
-| Pictures, Upscaling | Off | Settings → What I squeeze |
+| Pictures, Upscaling | Off | Settings â†’ What I squeeze |
 | Start when this computer is idle | Off | Settings. After you press Start, sharing waits for idle time. |
 | Wake when archive work arrives | Off | Settings. Uses the existing outbound hub socket while the app is sharing. |
 

@@ -6,6 +6,7 @@ from importlib.util import find_spec
 import io
 import json
 from pathlib import Path
+import platform
 import sys
 
 MAX_JPEG = 8_000_000
@@ -20,10 +21,16 @@ MODELS = {
 }
 
 
+def onnx_runtime_version(system, machine):
+    if system == "darwin" and machine == "x86_64":
+        return "1.23.2"
+    return "1.32.0"
+
+
 def load_engine():
     for package, expected in (
         ("rapidocr-onnxruntime", "1.4.4"),
-        ("onnxruntime", "1.32.0"),
+        ("onnxruntime", onnx_runtime_version(sys.platform, platform.machine())),
         ("opencv-python-headless", "5.1.0.95"),
     ):
         if version(package) != expected:
