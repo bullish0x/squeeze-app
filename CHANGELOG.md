@@ -41,9 +41,10 @@ The first release after the numbering mix-up below. It is numbered above every b
 ## Numbering before 0.4.0
 
 - **0.1.0 to 0.3.0, early builds.** Before this repository was public, test builds numbered 0.1.0, 0.2.0 and
-  0.3.0 were handed out from gpu.tanggang.life. The downloads there still report 0.3.0.
+  0.3.0 were handed out from gpu.tanggang.life.
+- **v0.2.0 and v0.3.0 releases.** Kept here as pre-releases marked "early test build", with the files saved from
+  that time and their checksums. They weren't built by GitHub Actions; v0.3.0's tag is on ac5dc1c, the code it
+  was built from, and v0.2.0's is on the first commit only because GitHub needs one. Neither has an update check.
 - **v0.1.0, first public release.** When the code moved here, the version was reset to 0.1.0 and released.
   Because early builds already went up to 0.3.0, that reset made the numbers run backwards.
-- **v0.3.0 tag.** A tag left on a commit from just before the reset. It has no release and isn't a version
-  anyone should install.
-- **0.2.0.** Work that was briefly numbered 0.2.0 before release; it ships as 0.4.0.
+- **0.2.0 again.** Work that was briefly numbered 0.2.0 before release; it shipped as 0.4.0.
