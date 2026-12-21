@@ -87,65 +87,13 @@ mqLight.addEventListener("change", applyTheme);
 // ---------- the press ----------
 // The scene is inline SVG in index.html, moved by CSS keyed off data-mode. No runtime, no watermark.
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-const P = { mode: -1, working: null, fill: -1, turns: 0 };
-
-// The "+1 orange" pops up beside the glass, wherever the scene has been fitted.
-function fitPress() {
-  const press = $(".press"), scene = $("#scene");
-  if (!press || !scene || $("#stage").hidden) return;
-  const m = scene.getScreenCTM();
-  if (!m) return;
-  const r = press.getBoundingClientRect();
-  press.style.setProperty("--pop-x", `${Math.round(m.a * 470 + m.e - r.left)}px`);
-  press.style.setProperty("--pop-y", `${Math.round(m.d * 250 + m.f - r.top)}px`);
-}
-new ResizeObserver(fitPress).observe(document.body);
-
-// What the press shows: the live state on the main and join screens, a demo in the guide.
-function pressState() {
-  if (!S) return { mode: 0, working: false, fill: 0 };
-  if (view === "guide") {
-    const demo = !guideFull || step === 0 || step === 2;
-    return { mode: demo ? 3 : 0, working: demo, fill: demo ? 0.42 : 0 };
-  }
-  const st = S.state;
-  const done = S.session_done || 0;
-  return { mode: MODE[st] ?? 0, working: WORKING.has(st) || st === "join", fill: done > 0 ? Math.min(1, 0.14 + done * 0.086) : 0 };
-}
-
 function syncPress() {
-  const p = pressState(), scene = $("#scene");
-  if (p.mode !== P.mode) { scene.dataset.mode = p.mode; P.mode = p.mode; }
-  if (p.working !== P.working) { scene.classList.toggle("working", p.working); P.working = p.working; }
-  if (Math.abs(p.fill - P.fill) > 1e-4) { P.fill = p.fill; $("#level").style.transform = `translateY(${(4 - 94 * p.fill).toFixed(2)}px)`; }
-  $(".mark").classList.toggle("working", S ? S.state === "squeezing" || S.state === "standing by" || S.state === "starting" : false);
-}
-
-// Seven drops fly off the half: [end x, peak y, peak frame, end y, end frame] at 60 fps.
-const DROPS = [[-150, -48, 14, 74, 38], [-108, -62, 14, -8, 36], [-56, -108, 15, -58, 34], [18, -128, 16, -76, 34],
-  [92, -98, 15, -44, 36], [150, -56, 14, 12, 38], [212, -44, 13, 96, 40]];
-function pressBurst() {
-  if (reduceMotion.matches) return;
-  const ease = "cubic-bezier(.3, .7, .5, 1)";
-  $("#spray").animate([{ opacity: 1 }, { opacity: 1, offset: 0.64 }, { opacity: 0 }], { duration: 733 });
-  document.querySelectorAll("#spray .drop").forEach((d, i) => {
-    const [x, py, pf, ey, ef] = DROPS[i], k = pf / ef;
-    d.animate([
-      { transform: "translate(0px, 0px) scale(.3)" },
-      { transform: `translate(${(x * k * 1.35).toFixed(1)}px, ${py}px) scale(1)`, offset: k, easing: "ease-in" },
-      { transform: `translate(${x}px, ${ey}px) scale(1)` },
-    ], { duration: ef * 16.7, easing: ease });
-  });
-  $("#twist").animate([{ transform: "rotate(0deg)" }, { transform: "rotate(8deg)", offset: 0.21 }, { transform: "rotate(-3.4deg)", offset: 0.61 }, { transform: "rotate(0deg)" }],
-    { duration: 467, easing: "ease-in-out" });
-  $("#splash").animate([{ transform: "scale(.3)", opacity: 1 }, { transform: "scale(1.4)", opacity: 0 }], { duration: 500, easing: "ease-out" });
+  const demo = view === "guide" && (!guideFull || step === 0 || step === 2);
+  $("#scene").dataset.mode = demo ? 3 : MODE[S?.state] ?? 0;
 }
 
 function burst() {
-  pressBurst();
-  P.turns += 1;
-  // Each orange gives the drop a quick squeeze.
-  $("#m-pop").animate([{ transform: "scale(1)" }, { transform: "scale(1.1, .9)" }, { transform: "scale(1)" }], { duration: 420, easing: "cubic-bezier(.2, .6, .4, 1)" });
+  if (reduceMotion.matches) return;
   const pop = $("#pop");
   pop.classList.remove("go"); void pop.offsetWidth; pop.classList.add("go");
   const n = $("#t-session");
@@ -223,25 +171,83 @@ function progressPercent({done, total}) {
   return done > 0 && units === 0 ? "<0.001%" : `${(units / 1000).toFixed(3)}%`;
 }
 
+let page = "overview";
+let started = null;
+function updateElapsed() {
+  const seconds = started == null ? 0 : Math.max(0, Math.floor((performance.now() - started) / 1000));
+  $("#blend-elapsed").textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(n => String(n).padStart(2, "0")).join(":");
+}
+setInterval(() => { if (started != null && view === "main" && page === "overview") updateElapsed(); }, 1000);
+
 function renderContributionHistory(history) {
-  const panel = $("#contribution-history");
-  panel.hidden = !Array.isArray(history);
-  if (panel.hidden) return;
-  const entries = history.slice(0, 20).filter((row) => row && count(row.at) && row.at <= 8_640_000_000_000
-    && count(row.points) && count(row.leads) && count(row.findings));
-  const body = $("#contribution-entries");
-  const html = entries.length ? `<table><thead><tr><th scope="col">Job and time</th><th scope="col">Review</th><th scope="col">Oranges</th><th scope="col">Leads</th><th scope="col">Findings</th></tr></thead>
-    <tbody>${entries.map((row) => {
+  const full = page === "history";
+  const filter = $("#blend-filter");
+  filter.hidden = !full;
+  $("#btn-more").hidden = full;
+  $("#blend-title").textContent = full ? "Contribution history" : "Recent contributions";
+  const entries = (Array.isArray(history) ? history : []).slice(0, 20).filter(row =>
+    row && count(row.at) && row.at <= 8_640_000_000_000 && count(row.points) && count(row.leads) && count(row.findings)
+    && (!full || filter.value === "all" || row.quality === filter.value));
+  const empty = !Array.isArray(history) ? "Contribution history unavailable." :
+    full && filter.value !== "all" ? "No recent contributions match this filter." : "No tracked contributions yet.";
+  const html = entries.length ? '<div class="item labels"><span>Job</span><span>Submitted</span><span>Review</span><span>Points</span></div>' +
+    entries.slice(0, full ? 20 : 3).map(row => {
       const date = new Date(row.at * 1000);
-      return `<tr><th scope="row">${esc(contributionKinds[row.type] || "Other job")}<time datetime="${date.toISOString()}">${esc(date.toLocaleString([], {dateStyle:"short", timeStyle:"short"}))}</time></th>
-        <td>${esc(contributionStates[row.quality] || "Unspecified")}</td><td>${row.points}</td><td>${row.leads}</td><td>${row.findings}</td></tr>`;
-    }).join("")}</tbody></table>` : '<p class="muted">No tracked contributions yet.</p>';
+      const quality = Object.hasOwn(contributionStates, row.quality) ? row.quality : "unknown";
+      const name = Object.hasOwn(contributionKinds, row.type) ? contributionKinds[row.type] : "Other job";
+      const stamp = date.toLocaleString([], {dateStyle:"short", timeStyle:"short"});
+      const minutes = Math.floor((S.now - row.at) / 60);
+      const when = !full && minutes >= 0 && minutes < 60 ? (minutes ? minutes + " min ago" : "Just now") : stamp;
+      const extra = full ? `<small>${row.leads} leads · ${row.findings} findings</small>` : "";
+      return `<div class="item"><b>${esc(name)}${extra}</b><time datetime="${date.toISOString()}" title="${esc(stamp)}">${esc(when)}</time><span class="review ${quality}">${contributionStates[quality] || "Unspecified"}</span><strong>${row.points ? "+" + row.points : "0"}</strong></div>`;
+    }).join("") : `<p class="muted">${empty}</p>`;
+  const body = $("#blend-list");
   if (body.innerHTML !== html) body.innerHTML = html;
 }
 
+function renderProgress(archive) {
+  const ok = validProgress(archive);
+  const meter = $("#blend-meter");
+  meter.hidden = !ok;
+  $("#blend-progress").textContent = ok ? progressPercent(archive) : "–";
+  $("#blend-count").textContent = ok ? `${archive.done.toLocaleString()} of ${archive.total.toLocaleString()} ${archive.lanes ? "tasks" : "discovery windows"} complete` : "Archive progress unavailable";
+  if (ok) {
+    meter.max = archive.total;
+    meter.value = archive.done;
+  }
+  const labels = { discovery: "Discovery", ocr: "Image text", matching: "Matching", links: "Link checks", rapid: "CPU image text" };
+  const lanes = archiveLanes.map(([key, name]) => {
+    const part = ok && archive.lanes?.[key];
+    const valid = validProgress(part);
+    const progress = valid ? `<progress max="${part.total}" value="${part.done}" aria-label="${name}" title="${esc(progressPercent(part))}"></progress>` : "<span></span>";
+    const value = valid ? `${part.done.toLocaleString()} / ${part.total.toLocaleString()}` : "–";
+    return `<div class="lane"><span>${labels[key]}</span>${progress}<span>${value}</span></div>`;
+  }).join("");
+  if ($("#blend-lanes").innerHTML !== lanes) $("#blend-lanes").innerHTML = lanes;
+}
+
+function showPage(next) {
+  page = next;
+  document.body.dataset.page = view === "main" && S.state !== "join" ? page : "";
+  for (const name of ["overview", "history", "computer"]) {
+    $("#btn-" + name).setAttribute("aria-pressed", String(page === name));
+  }
+}
+
+const jobs = {
+  "ocr.rapid": ["Reading image text", "RapidOCR · CPU · Archive"],
+  "archive.match": ["Matching archives", "Fingerprint comparison · CPU"],
+  "http.check": ["Checking a link", "Link checks · CPU · Archive"],
+  "member.image": ["Creating an image", "Image generation · GPU"],
+  "member.upscale": ["Upscaling an image", "Image enhancement · GPU"],
+};
+
 function renderMain() {
   const st = S.state;
-  const head = { squeezing: "Squeezing", "standing by": "Standing by", paused: "Paused", stopped: "Stopped", ready: "Ready", "in line": "In line", "getting ready": "Getting ready" }[st] || "Starting";
+  const job = st === "squeezing" && jobs[S.current_kind];
+  $("#blend-state").textContent = st === "squeezing" ? "Juicing now" : chipWord(st);
+  const head = { squeezing: job?.[0] || "Squeezing", "standing by": "Standing by", paused: "Paused", stopped: "Stopped", ready: "Ready", "in line": "In line", "getting ready": "Getting ready" }[st] || "Starting";
   const banner = $("#update-banner");
   if (banner) {
     const up = S.update;
@@ -260,7 +266,7 @@ function renderMain() {
   }
   setText($("#headline"), head, shownHead !== "" && shownHead !== head);
   shownHead = head;
-  const detail = detailText();
+  const detail = job && !S.failed && !S.exited && !S.progress ? job[1] : detailText();
   setText($("#detail"), detail, shownDetail !== "" && shownDetail !== detail);
   shownDetail = detail;
   const meter = $("#meter");
@@ -269,17 +275,22 @@ function renderMain() {
 
   const me = S.me || {};
   $("#t-session").textContent = S.session_done || 0;
-  const hasCredit = Number.isFinite(me.points);
-  $("#t-all").textContent = hasCredit ? me.points : me.jobs_done ?? "–";
-  $("#t-all-label").textContent = hasCredit ? "oranges credited" : "jobs all time";
+  $("#blend-points").textContent = count(me.points) ? me.points.toLocaleString() : "–";
+  $("#blend-jobs").textContent = count(me.jobs_done) ? me.jobs_done.toLocaleString() : "–";
+  $("#blend-hours").textContent = Number.isFinite(me.hours_given) ? hoursText(me.hours_given) + " h" : "–";
+  $("#blend-rank").textContent = count(me.week?.rank) && me.week.rank > 0 ? "#" + me.week.rank : "–";
+  renderProgress(me.archive);
+  if (WORKING.has(st) || st === "paused") started ??= performance.now();
+  else started = null;
+  updateElapsed();
   const feedback = $("#receipt");
   const lastReceipt = S.last_receipt ? `Latest submission · ${S.last_receipt}` : "";
   if (feedback.textContent !== lastReceipt) feedback.textContent = lastReceipt;
   feedback.hidden = !S.last_receipt;
-  $("#t-hours").textContent = hoursText(me.hours_given) ?? "–";
+
 
   const go = $("#btn-go");
-  const [label, ic, stop] = st === "ready" ? ["Start squeezing", "play", false] : st === "stopped" ? ["Start again", "again", false] : ["Stop squeezing", "stop", true];
+  const [label, ic, stop] = st === "ready" ? ["Start juicing", "play", false] : st === "stopped" ? ["Start again", "again", false] : ["Stop juicing", "stop", true];
   $("#go-label").textContent = label;
   $("use", go).setAttribute("href", `#i-${ic}`);
   go.classList.toggle("stop", stop);
@@ -525,7 +536,7 @@ function renderGuide(animate) {
 function guideGo(n) {
   if (n >= guideSteps()) return closeGuide();
   if (n < 0) return;
-  if (n !== step) { step = n; renderGuide(true); syncPress(); fitPress(); if (n === 2) setTimeout(pressBurst, 450); }
+  if (n !== step) { step = n; renderGuide(true); syncPress(); }
 }
 function openGuide() { step = 0; guideFull = true; setView("guide"); }
 function closeGuide() { send("guide_done"); step = 0; setView("main"); }
@@ -735,6 +746,7 @@ function updateSettings() {
 
 document.addEventListener("change", (e) => {
   const t = e.target;
+  if (t.id === "blend-filter") { renderContributionHistory(S.me?.history); return; }
   if (t.id === "activity-filter") {
     activityFilter = t.value;
     renderActivity();
@@ -807,6 +819,7 @@ function setView(v) {
   view = v;
   app.dataset.view = v;
   const join = S && S.state === "join";
+  showPage(join ? "overview" : page);
   const main = v === "main", guide = v === "guide", settings = v === "settings";
   $("#stage").hidden = settings;
   $("#words-main").hidden = !main || join;
@@ -829,7 +842,6 @@ function setView(v) {
   if (settings && changed) buildSettings();
   if (!settings) settingsBuilt = false;
   syncPress();
-  requestAnimationFrame(fitPress);
 }
 
 window.squeeze = {
@@ -848,7 +860,8 @@ window.squeeze = {
       else target = S.guide_seen ? "main" : "guide";
     }
     app.dataset.state = S.state;
-    $("#chip-text").textContent = S.session_done > 0 ? `${chipWord(S.state)} · ${S.session_done} this session` : chipWord(S.state);
+    $("#chip-text").textContent = S.hub_health === "Connected" ? "Hub connected" : S.hub_health || "Checking hub";
+    $("#chip").dataset.connected = String(S.hub_health === "Connected");
     setView(target);
     if (S.state === "join") {
       const err = S.failed || "";
@@ -867,7 +880,6 @@ window.squeeze = {
     if (lastDone != null && done > lastDone) burst();
     lastDone = done;
     syncPress();
-    fitPress();
     document.body.dataset.ready = "1";
   },
 };
@@ -896,6 +908,14 @@ document.addEventListener("click", (e) => {
   }
   const id = e.target.closest("button") && e.target.closest("button").id;
   switch (id) {
+    case "btn-theme": saveConfig({theme: document.documentElement.dataset.theme === "light" ? "dark" : "light"}); break;
+    case "btn-overview":
+    case "btn-computer":
+    case "btn-more":
+    case "btn-history":
+      showPage(id === "btn-more" ? "history" : id.slice(4));
+      renderContributionHistory(S.me?.history);
+      break;
     case "btn-go": {
       const act = e.target.closest("button").dataset.act;
       if (act === "start" && S.config && S.config.paused) saveConfig({ paused: false });

@@ -31,7 +31,7 @@
       { name: "3d", label: "3D models", why: "Coming later" },
     ],
     version: "0.8.0", installed_note: null, guide_seen: !q.get("view") || q.get("view") !== "guide", name_msg: null, utc_offset_min: -new Date().getTimezoneOffset(), backend: "cuda", models: { state: "match", detail: "Models match the archive." },
-    test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: q.get("theme") || "" },
+    test: { view: q.get("view") || "", step: +(q.get("step") || 1), theme: "" },
   };
   if (q.has("timings")) state.timings = [{kind: "http.check", samples: 11, median_ms: 326}, {kind: "ollama.chat", samples: 6, median_ms: 23580}];
   if (q.has("credit")) {
@@ -40,7 +40,7 @@
     state.me.archive = { done: 6820, total: 9125 };
     if (q.has("history")) {
       state.me.archive = {done: 125, total: 1160, lanes: {
-        discovery:{done:90,total:1000}, ocr:{done:16,total:120}, matching:{done:11,total:20}, links:{done:8,total:20}
+        discovery:{done:90,total:1000}, ocr:{done:10,total:80}, rapid:{done:6,total:40}, matching:{done:11,total:20}, links:{done:8,total:20}
       }};
       state.me.history = [
         {at:now-20,type:"archive.match",quality:"pending",points:0,leads:0,findings:0},
@@ -55,6 +55,11 @@
   if (q.has("impact")) state.me.impact = { jobs: 24, seconds: 3960, leads: 3, findings: 1, week_jobs: 10, week_seconds: 1260, week_leads: 2, week_findings: 1, by_type: [{ type: "links", jobs: 24 }] };
   if (q.has("metal")) Object.assign(state, { gpu: "Apple M4 · 24 GiB", vram_mb: 24576, backend: "metal", tier: 3 });
   state.hub_health = "Connected";
+  state.current_kind = q.get("kind") || "";
+  if (q.has("cpu")) {
+    Object.assign(state, { tier:0, gpu:"", vram_mb:0, backend:"cpu" });
+    Object.assign(state.config, { mode:"cpu", squeeze_archive_match:true, rapid_ocr:true });
+  }
   if (q.has("update")) state.update = { version: "0.8.1", url: "https://github.com/bullish0x/squeeze-app/releases/latest", notes: "More reliable result delivery", how: "Open the release page for the Windows installer." };
   if (state.state === "join") { state.configured = false; state.config = null; state.me = null; state.events = []; }
   if (state.state === "in line") state.line = [3, 24];
@@ -81,6 +86,15 @@
       } else if (!m.on && k.install) delete k.install;
       push();
     } else if (m.cmd === "remove_kind") { const k = state.member.find((x) => x.name === m.kind); k.ready = false; k.missing = k.total; push(); }
+  };
+  window.mockReview = () => {
+    const me = state.me;
+    const row = me?.history?.find(r => r.quality === "pending");
+    if (!row) return;
+    row.quality = "accepted"; row.points = 1;
+    me.quality.pending--; me.quality.accepted++; me.points++;
+    me.archive.done++; me.archive.lanes.matching.done++;
+    push();
   };
   window.mockOrange = () => { state.session_done++; state.events.unshift(ev(0, `Squeezed an orange in ${30 + Math.floor(Math.random() * 20)} seconds`)); state.now = Math.floor(Date.now() / 1000); push(); };
   push();
