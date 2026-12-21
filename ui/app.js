@@ -183,7 +183,7 @@ function detailText() {
   }
   if (st === "standing by") {
     const c = S.config || {};
-    if (c.squeeze_archive && c.rapid_ocr && ["cpu", "both"].includes(c.mode)) return "Ready for CPU image text and other eligible jobs. It checks again automatically.";
+    if (c.squeeze_archive && c.rapid_ocr && ["cpu", "both"].includes(c.mode)) return "Waiting for eligible jobs. CPU image text is configured.";
     if (c.squeeze_archive && c.squeeze_archive_match && ["cpu", "both"].includes(c.mode)) return "Ready for CPU archive matching and other eligible jobs. It checks again automatically.";
     if (c.squeeze_archive && ["cpu", "both"].includes(c.mode)) return "Waiting for eligible jobs. Enable CPU archive matching in Settings to help compare archive fingerprints.";
     return "Ready and waiting for jobs that fit this computer.";

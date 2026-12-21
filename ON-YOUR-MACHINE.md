@@ -20,7 +20,7 @@ network can connect to it.
 | `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |
 | Public `https://` websites | Link-check jobs (any computer, including CPU-only) | One `HEAD` request to see whether an archived link still works |
 
-The optional Linux ARM64 CPU image-text runner reads a JPEG from the existing hub media connection and sends the
+The optional Windows x64 or Linux x64/ARM64 CPU image-text runner reads a JPEG from the existing hub media connection and sends the
 recognized text to the existing result endpoint. An owner-installed pinned helper reads and writes via pipes.
 The app passes no credentials or environment, writes no OCR input or output files, and never installs Python,
 dependencies or models. The optional operator setup is described in [CPU OCR](CPU-OCR.md).
@@ -103,7 +103,7 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
 | Setting | Default | Where to change it |
 |---|---|---|
 | Archive work | **On** | Settings → What I squeeze → Archive |
-| CPU image text (Linux ARM64) | Off | `squeeze rapid-ocr on ABSOLUTE_HELPER_PATH SHA256`, with the operator-installed helper and CPU or Both mode. |
+| CPU image text (Windows x64, Linux x64/ARM64) | Off | `squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256`, with the operator-installed helper and CPU or Both mode. |
 | CPU archive matching | Off | Settings → What I squeeze or `squeeze archive-matching on`. Uses CPU/Both mode when Archive is enabled. |
 | Answer Ask questions (Mid GPU and up) | **On** | Settings → Answer Ask questions |
 | Start Ollama if it isn't running | **On** | Settings |

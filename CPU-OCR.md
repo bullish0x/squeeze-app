@@ -1,39 +1,64 @@
 # Optional CPU image text
 
-The Squeeze can use a locally installed RapidOCR helper in CPU or Both mode on 64-bit ARM Linux. This setup was
-benchmarked on a Raspberry Pi 4 with 4 GB RAM and Fedora. It stays off on new and existing installs until the
-operator opts in. The normal installer does not set up Python or download models.
+The Squeeze can run a locally installed RapidOCR helper in CPU or Both mode on Windows x64 and Linux x64 or ARM64.
+Linux needs glibc 2.28 or newer for the locked wheels. A Raspberry Pi needs a 64-bit Linux install. The normal
+Squeeze installer never sets up Python or opts you in.
 
-Use the helper and matching wheel versions from the same reviewed Squeeze source revision as your build.
-The benchmark used CPython 3.12 on the Pi. Keep the environment and executable in a directory you control.
+Use CPython 3.12 and the helper and wheel list from the same reviewed Squeeze source revision as your build.
+Run these commands from that source checkout. Keep your virtual environment and helper in a directory you control.
+
+## Windows x64 (PowerShell)
+
+```powershell
+$runner = Join-Path $env:LOCALAPPDATA 'Squeeze RapidOCR'
+$venv = Join-Path $runner '.venv'
+New-Item -ItemType Directory -Path $runner -Force | Out-Null
+uv venv --python 3.12 $venv
+$python = Join-Path $venv 'Scripts\python.exe'
+uv pip install --python $python --require-hashes --only-binary :all: --no-deps -r packaging/rapidocr-requirements.txt
+$helper = Join-Path $runner 'rapidocr.py'
+Copy-Item -LiteralPath 'packaging/rapidocr.py' -Destination $helper
+$pythonSha = (Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash
+$helperSha = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
+squeeze mode cpu
+squeeze rapid-ocr on "$python" "$pythonSha" "$helper" "$helperSha"
+squeeze status
+```
+
+The app launches the venv's `python.exe` directly. It accepts paths with spaces, checks the launcher and script
+against the supplied hashes, and records hashes for `pyvenv.cfg`, the redirected base `python.exe`, and the base
+`python312.dll`. A batch file, executable alias, or Python wrapper is unnecessary.
+
+## Linux x64 or ARM64
 
 ```sh
 runner="$HOME/.local/share/squeeze-rapidocr"
 mkdir -p "$runner"
 chmod 700 "$runner"
-uv venv --python /usr/bin/python3.12 "$runner/.venv"
-uv pip install --python "$runner/.venv/bin/python" --only-binary :all: --no-deps -r packaging/rapidocr-requirements.txt
-{ printf '#!%s -IB\n' "$runner/.venv/bin/python"; cat packaging/rapidocr.py; } > "$runner/rapidocr"
-chmod 700 "$runner/rapidocr"
-"$runner/rapidocr" --probe
-```
-
-The probe expects `{"ready": true}`. It checks the pinned RapidOCR, ONNX Runtime and OpenCV versions, verifies the three
-bundled ONNX models, and loads the CPU runtime. It uses no jobs. The helper path and its interpreter path must be
-absolute and contain no spaces. The desktop hashes the executable before advertising it and again before it accepts
-an image. Clearing the helper configuration leaves the operator's files in place.
-
-```sh
+uv venv --python 3.12 "$runner/.venv"
+python="$runner/.venv/bin/python"
+uv pip install --python "$python" --require-hashes --only-binary :all: --no-deps -r packaging/rapidocr-requirements.txt
+helper="$runner/rapidocr.py"
+install -m 600 packaging/rapidocr.py "$helper"
+python_sha=$(sha256sum "$python" | cut -d ' ' -f 1)
+helper_sha=$(sha256sum "$helper" | cut -d ' ' -f 1)
 squeeze mode cpu
-helper_sha=$(sha256sum "$runner/rapidocr" | cut -d ' ' -f 1)
-squeeze rapid-ocr on "$runner/rapidocr" "$helper_sha"
+squeeze rapid-ocr on "$python" "$python_sha" "$helper" "$helper_sha"
 squeeze status
 ```
 
-Use `squeeze mode both` if the machine also shares GPU time. Archive work must be enabled. The next check-in advertises
-the capability while sharing. `squeeze rapid-ocr off` removes the opt-in. Settings and existing jobs are unaffected.
+Existing Linux ARM64 installs configured with the older executable helper continue to work. To move to the new
+setup, run the steps above. The same wheel lock supplies the headless OpenCV package for its `cv2` module.
 
-The helper reads one bounded JPEG on standard input and writes one JSON object with a `text` field on standard output.
-An empty text field is a valid read. The app passes no hub credentials or job-supplied arguments, enforces a time limit,
-and sends only the recognized text back to the hub. Keep the runtime isolated and review changes to its wheel pins and
-the helper's checksum before re-enabling after an update.
+## What the app runs
+
+Enabling the helper first probes the local runtime and verifies the three bundled ONNX models. The new setup launches
+Python with `-I -B -X utf8`, ignores global user packages and Python environment settings, and rechecks the pins before
+offering work and accepting an image. If you update or move the runtime, repeat the opt-in with the new hashes.
+
+Use `squeeze mode both` if the computer also shares GPU time. Archive work must be enabled. The next check-in advertises
+CPU image text while sharing. `squeeze rapid-ocr off` clears the opt-in and leaves your installed files in place.
+
+The helper reads one bounded JPEG from standard input and returns a single JSON object with a `text` field. The app
+passes no hub credentials or job-controlled arguments to Python and puts no job images or text on disk. An empty text
+field is a valid read. The job uses the existing hub media fetch and result endpoint.

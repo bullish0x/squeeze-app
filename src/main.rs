@@ -1895,15 +1895,13 @@ fn main() {
             let mut config = need_config();
             match args.get(1).map(String::as_str) {
                 Some("on") => {
-                    let path = args.get(2).map(PathBuf::from).unwrap_or_else(|| fail("Give the absolute CPU OCR helper path."));
-                    let sha256 = args.get(3).cloned().unwrap_or_else(|| fail("Give the CPU OCR helper SHA-256."));
-                    let helper = rapid_ocr::Helper { path, sha256 };
+                    let helper = rapid_ocr::Helper::configured(&args[2..]).unwrap_or_else(|error| fail(&error));
                     helper.probe().unwrap_or_else(|error| fail(&error));
                     config.rapid_ocr = Some(helper);
                     println!("CPU image text is on in CPU or Both mode while Archive is enabled.");
                 }
                 Some("off") => { config.rapid_ocr = None; println!("CPU image text is off."); }
-                _ => fail("Use squeeze rapid-ocr on ABSOLUTE_HELPER_PATH SHA256 or squeeze rapid-ocr off."),
+                _ => fail("Use squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256 or squeeze rapid-ocr off."),
             };
             save_config(&config).expect("could not save settings");
         }
@@ -1955,7 +1953,7 @@ fn main() {
         _ => {
             println!("squeeze            set up (first time), get ready, and start squeezing");
             println!("squeeze setup | join | prepare | run | status | history [--json] | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
-            println!("squeeze rapid-ocr on ABSOLUTE_HELPER_PATH SHA256 | rapid-ocr off");
+            println!("squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256 | rapid-ocr off");
             println!("squeeze add images | add upscaling | remove images | remove upscaling");
             println!("Settings file: {}", config_path().display());
         }
