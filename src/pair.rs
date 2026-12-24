@@ -87,12 +87,16 @@ pub fn start(config: &Config, main: &str, models: &[Value]) -> bool {
     command.stdout(Stdio::null()).stderr(Stdio::null())
         .env("OLLAMA_HOST", format!("127.0.0.1:{port}")).env("OLLAMA_NUM_PARALLEL", "2")
         .env("OLLAMA_KEEP_ALIVE", "5m")
+        // Without this the engine keeps old prompts in ordinary memory, up to 8 GB for each model. Archive jobs never reuse them.
+        .env("LLAMA_ARG_CACHE_RAM", "0")
         // The usual Ollama may be downloading into the same folder. Never tidy it up from here.
         .env("OLLAMA_NOPRUNE", "1");
     if cfg!(target_os = "linux") && std::env::var_os("OLLAMA_MODELS").is_none() {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         if let Some(dir) = service_models(home.as_deref(), Path::new("/usr/share/ollama/.ollama/models")) { command.env("OLLAMA_MODELS", dir); }
     }
+    // A Mac's models share memory with everything else on it, and Ollama would keep two loaded side by side.
+    if cfg!(target_os = "macos") && super::total_ram_mb() < 32_000 { command.env("OLLAMA_MAX_LOADED_MODELS", "1"); }
     #[cfg(windows)]
     let Some(job) = Job::new() else { return false };
     let Ok(child) = command.spawn() else { return false };

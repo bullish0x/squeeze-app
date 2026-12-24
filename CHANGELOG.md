@@ -3,6 +3,10 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## Next
+
+- Two jobs at once no longer fills your computer's memory. The app's own Ollama used to keep up to 8 GB of old prompts for each model, and now it keeps none. Macs with less than 32 GB also hold one model at a time instead of two.
+
 ## 0.9.2
 
 - Two jobs at once on graphics cards, when the hub allows it. The app runs a second Ollama of its own for this, on your computer only, and closes it when you pause or quit.
