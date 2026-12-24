@@ -15,8 +15,8 @@ network can connect to it.
 |---|---|---|
 | The hub, `https://gpu.tanggang.life` | While the app is open | Join, check in, fetch work and hand in results. If GitHub can't be reached, it is also asked for the newest app version (see the next row) |
 | `api.github.com` | About once a day while the window is open or the terminal is squeezing | Reads the newest release of this app (`bullish0x/squeeze-app`), the official source of every version. If GitHub can't be reached it asks the hub's `/v1/app` instead. When a newer version exists, the window shows a banner and the terminal prints a line, both pointing at that GitHub release. Nothing is downloaded or installed for you |
-| Ollama on this computer (`127.0.0.1:11434`, or the address in Settings or `OLLAMA_HOST`) | While squeezing | Runs the AI jobs |
-| A second Ollama of the app's own (`127.0.0.1`, on a free port) | Only while the hub allows two jobs at once | Runs two AI jobs side by side. It only listens on this computer |
+| Ollama on this computer (`127.0.0.1:11434`, or the address in Settings or `OLLAMA_HOST`) | While squeezing | Lists and downloads the models, and runs the AI jobs when the app's own copy can't |
+| A second Ollama of the app's own (`127.0.0.1`, on a free port) | While squeezing, unless you typed an Ollama address in Settings or told the app not to start Ollama | Runs the AI jobs without keeping old prompts in memory, and two side by side when the hub allows it. It only listens on this computer |
 | `ollama.com` | Only if Ollama is missing and you agree to install it | Downloads Ollama's official installer |
 | `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |
 | Public `https://` websites | Link-check jobs (any computer, including CPU-only) | One `HEAD` request to see whether an archived link still works |
@@ -96,11 +96,13 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
   macOS confirms Apple's notarization. On Linux the window downloads Ollama's GitHub `install.sh`, checks it
   against that release's `sha256sum.txt`, then asks for your password. The script still fetches Ollama's
   own bundles the way Ollama's installer does.
-- **A second copy of Ollama**, only while the hub allows two jobs at once (it is switched off there for now). An Ollama
-  that is already running can't be told to do two at once, so the app runs `ollama serve` for itself with
-  `OLLAMA_NUM_PARALLEL=2`. It uses the same model folder and downloads nothing, and it ends when you stop, pause or
-  close the app. It never starts if you typed an Ollama address in Settings, set an hourly job limit, or turned off "Start
-  Ollama if it isn't running". If a model no longer fits on the card, the app goes back to one job at a time.
+- **A second copy of Ollama** for archive jobs. An Ollama that is already running can't be told to drop old prompts or
+  to run two jobs at once, so the app runs `ollama serve` for itself with `LLAMA_ARG_CACHE_RAM=0` and
+  `OLLAMA_NUM_PARALLEL` set to one or two jobs, whichever the hub allows. On a Mac with less than 32 GB it also sets
+  `OLLAMA_MAX_LOADED_MODELS=1`. It uses the same model folder and downloads nothing, and it ends when you stop, pause or
+  close the app. It never starts if you typed an Ollama address in Settings or turned off "Start Ollama if it isn't
+  running", and an hourly job limit keeps it at one job. If two jobs no longer fit on the card, the app goes back to one.
+  If one doesn't fit either, jobs go to your usual Ollama, and the app unloads the archive's models there every 25 jobs.
 - **Small system tools** that read your hardware and whether you're busy: `nvidia-smi`, `rocm-smi`, PowerShell
   (Windows), `sysctl`, `ioreg`, `pmset` and `date` (macOS), `loginctl`, `xprintidle`, `xprop`, `df` and `date` (Linux).
   NVIDIA GPU utilization and VRAM use shown in the window are sampled locally with `nvidia-smi`. The window also keeps up to 31 successful job timings per type in memory during the current session. The timing summary is never written to disk or sent to the hub.

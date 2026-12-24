@@ -157,14 +157,17 @@ p{margin:0}</style><h1>The Squeeze is already running</h1>
 <p>Another copy is open on this computer, in its own window or in the background.</p>
 <p>Look for its window first. If there isn't one, stop the copy in the background or restart the computer, then open The Squeeze again.</p></html>"#;
 
+const RUNNING_NOTE: &str = "<p>Look for its window first. If there isn't one, stop the copy in the background or restart the computer, then open The Squeeze again.</p>";
+const UPDATED_NOTE: &str = "<p>This version is now installed. Close the other window and open The Squeeze again to finish the update.</p>";
+
 /// Opening the app while another copy runs used to do nothing at all. Say why instead. Closing this changes nothing.
-fn already_running() {
+fn already_running(updated: bool) {
     let event_loop = EventLoopBuilder::<Wake>::with_user_event().build();
     let Ok(window) = WindowBuilder::new().with_title("The Squeeze").with_inner_size(LogicalSize::new(520.0, 260.0))
         .with_resizable(false).with_window_icon(window_icon()).build(&event_loop) else { return };
     // Its own web files, because the running copy is using the usual ones.
     let mut context = WebContext::new(Some(std::env::temp_dir().join("squeeze-notice")));
-    let builder = WebViewBuilder::new_with_web_context(&mut context).with_html(RUNNING_PAGE).with_devtools(false);
+    let builder = WebViewBuilder::new_with_web_context(&mut context).with_html(if updated { RUNNING_PAGE.replace(RUNNING_NOTE, UPDATED_NOTE) } else { RUNNING_PAGE.into() }).with_devtools(false);
     #[cfg(any(windows, target_os = "macos"))]
     let page = builder.build(&window);
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -193,7 +196,7 @@ fn install_dir() -> Option<PathBuf> {
 /// The first time it opens (or when a newer download opens), the app copies itself to
 /// %LOCALAPPDATA%\Programs\TangGangSqueeze and adds Start menu and desktop shortcuts, like an installer.
 #[cfg(windows)]
-fn install() -> Option<String> {
+fn install(relaunch: bool) -> Option<String> {
     if std::env::var_os("SQUEEZE_NO_INSTALL").is_some() { return None; }
     let exe = std::env::current_exe().ok()?;
     let dir = install_dir()?;
@@ -214,25 +217,35 @@ fn install() -> Option<String> {
     }
     std::fs::create_dir_all(&dir).ok()?;
     if target.exists() {
+        // An old download opened by mistake must not replace a newer app. Open the installed one instead.
+        let version = super::run("powershell", &["-NoProfile", "-NonInteractive", "-Command",
+            &format!("(Get-Item -LiteralPath '{}').VersionInfo.FileVersion", target.display().to_string().replace('\'', "''"))]).unwrap_or_default();
+        if super::update::version_newer(version.trim(), env!("CARGO_PKG_VERSION")) {
+            if relaunch && Command::new(&target).arg("--window").spawn().is_ok() { return Some("relaunched".into()); }
+            return None;
+        }
         let old = dir.join("TheSqueeze.old.exe");
         let _ = std::fs::remove_file(&old);
         if std::fs::rename(&target, &old).is_err() { return None; }
     }
     std::fs::copy(&exe, &target).ok()?;
     shortcuts(&target);
-    if Command::new(&target).arg("--window").spawn().is_ok() { return Some("relaunched".into()); }
+    if relaunch && Command::new(&target).arg("--window").spawn().is_ok() { return Some("relaunched".into()); }
     Some("Added The Squeeze to your Start menu and desktop.".into())
 }
 
 /// macOS curl install lands in ~/.squeeze/squeeze. Wrap that binary in an unsigned .app under
 /// ~/Applications so Dock and Cmd+Q match a normal Mac app. Still no paid notarization.
 #[cfg(target_os = "macos")]
-fn install() -> Option<String> {
+fn install(relaunch: bool) -> Option<String> {
     if std::env::var_os("SQUEEZE_NO_INSTALL").is_some() { return None; }
     let exe = std::env::current_exe().ok()?;
     if exe.components().any(|c| c.as_os_str() == "The Squeeze.app") { return None; }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let app = home.join("Applications").join("The Squeeze.app");
+    let place = home.join("Applications").join("The Squeeze.app");
+    // Built beside the old one and swapped in, so a copy that is running keeps the files it started with.
+    let app = place.with_file_name("The Squeeze.new.app");
+    let _ = std::fs::remove_dir_all(&app);
     let macos = app.join("Contents/MacOS");
     let resources = app.join("Contents/Resources");
     std::fs::create_dir_all(&macos).ok()?;
@@ -260,13 +273,20 @@ fn install() -> Option<String> {
     std::fs::write(app.join("Contents/Info.plist"), plist).ok()?;
     let _ = std::fs::write(resources.join("icon.png"), include_bytes!("../assets/icon-1024.png"));
     let _ = Command::new("codesign").args(["--force", "--deep", "--sign", "-", "--identifier", "life.tanggang.squeeze"]).arg(&app).status();
-    if Command::new("open").arg(&app).spawn().is_ok() { return Some("relaunched".into()); }
+    let old = place.with_file_name("The Squeeze.old.app");
+    let _ = std::fs::remove_dir_all(&old);
+    let _ = std::fs::rename(&place, &old);
+    if std::fs::rename(&app, &place).is_err() { let _ = std::fs::rename(&old, &place); return None; }
+    let _ = std::fs::remove_dir_all(&old);
+    if relaunch && Command::new("open").arg(&place).spawn().is_ok() { return Some("relaunched".into()); }
     Some("Added The Squeeze to your Applications folder.".into())
 }
 
 /// Linux: add The Squeeze to the app menu (a .desktop entry and its icon), pointing at wherever this file is.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn install() -> Option<String> {
+fn install(relaunch: bool) -> Option<String> {
+    // The installer already put the new file where the running copy's was. Nothing says here which version that copy is.
+    if !relaunch { return None; }
     if std::env::var_os("SQUEEZE_NO_INSTALL").is_some() { return None; }
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let share = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from)
@@ -351,8 +371,13 @@ fn mac_menu() -> muda::Menu {
 
 pub fn run() {
     super::load_utc_offset();
-    if !single_instance() { return already_running(); }
-    let installed_note = install();
+    own_exe();
+    if !single_instance() {
+        // An update opened while the app runs: put it in place now, or the next start would open the old version again.
+        let updated = install(false).is_some();
+        return already_running(updated);
+    }
+    let installed_note = install(true);
     if installed_note.as_deref() == Some("relaunched") { return; }
 
     let config = super::load_config();
@@ -459,14 +484,21 @@ pub fn run() {
             WinEvent::UserEvent(Wake::Changed) => app.tick(&window, &webview),
             WinEvent::UserEvent(Wake::Page(msg)) => { app.command(&msg, &window); app.tick(&window, &webview); }
             WinEvent::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                // The job object ends the engine with the window.
-                if let Some(child) = app.engine.take() { end_engine(child); }
+                window.set_visible(false);
                 *control_flow = ControlFlow::Exit;
             }
+            // Also reached by Cmd+Q. The job object would end the engine too, but its job would wait 15 minutes for someone else.
+            WinEvent::LoopDestroyed => if let Some(child) = app.engine.take() {
+                end_engine(child);
+                if let Some(config) = super::load_config() { leave(&config, 3); }
+            },
             _ => {}
         }
     });
 }
+
+/// How the engine's message starts when the hub refuses the key.
+const KEY_ENDED: &str = "This key is no longer active";
 
 struct App {
     shared: Arc<Mutex<Shared>>,
@@ -483,9 +515,22 @@ struct App {
     last_sent: String,
 }
 
+/// This app's file, read once at the start: after an update replaces it on Linux, the system reports a name that is gone.
+fn own_exe() -> Option<PathBuf> {
+    static EXE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().ok()).clone()
+}
+
+/// Gives the seat and any unfinished job back right away.
+fn leave(config: &super::Config, seconds: u64) {
+    let _ = super::agent(seconds).post(&format!("{}/v1/jobs/next", config.hub.trim_end_matches('/')))
+        .set("authorization", &format!("Bearer {}", config.token))
+        .send_json(json!({"models": [], "paused": true, "fresh": true, "leave": true}));
+}
+
 impl App {
     fn start_engine(&mut self, args: &[&str]) {
-        let Ok(exe) = std::env::current_exe() else { return };
+        let Some(exe) = own_exe() else { return };
         if let Some(old) = self.engine.take() { end_engine(old); }
         let generation = {
             let mut s = self.shared.lock().unwrap();
@@ -545,11 +590,7 @@ impl App {
         }
         push_event(&self.shared, "Stopped".into());
         if let Some(config) = super::load_config() {
-            thread::spawn(move || {
-                let _ = super::agent(15).post(&format!("{}/v1/jobs/next", config.hub.trim_end_matches('/')))
-                    .set("authorization", &format!("Bearer {}", config.token))
-                    .send_json(json!({"models": [], "paused": true, "fresh": true, "leave": true}));
-            });
+            thread::spawn(move || leave(&config, 15));
         }
     }
 
@@ -557,11 +598,16 @@ impl App {
     fn watch_hub(&self) {
         let (shared, proxy) = (self.shared.clone(), self.proxy.clone());
         let mut last_catalog: Option<Instant> = None;
+        let mut hardware: Option<(super::Hardware, Instant)> = None;
         thread::spawn(move || loop {
             if let Some(config) = super::load_config() {
                 let base = config.hub.trim_end_matches('/').to_string();
                 {
-                    let hw = super::detect_hardware();
+                    // Reading the hardware starts other programs, so not every minute.
+                    if hardware.as_ref().is_none_or(|(_, at)| at.elapsed() > Duration::from_secs(600)) {
+                        hardware = Some((super::detect_hardware(), Instant::now()));
+                    }
+                    let hw = hardware.as_ref().map(|(hw, _)| hw.clone()).unwrap_or_default();
                     let raw_mb = super::shareable_memory(hw.vram_mb, hw.ram_mb, &hw.backend, 0);
                     let name = if hw.vram_mb > 0 { format!("{} · {} GB", hw.gpu, (hw.vram_mb + 512) / 1024) } else { "No graphics card found".into() };
                     let usage = if hw.backend == "cuda" { cuda_usage() } else { None };
@@ -750,6 +796,16 @@ impl App {
             }
             "again" => if self.config.is_some() { self.start_engine(&["start"]); },
             "stop" => self.stop_engine(),
+            // The hub refused this key for good. Set it aside, so a new code or a recovery code can be typed in.
+            "forget" => {
+                let mut s = self.shared.lock().unwrap();
+                if !s.failed.as_deref().is_some_and(|f| f.starts_with(KEY_ENDED)) { return; }
+                let path = super::config_path();
+                if std::fs::rename(&path, path.with_file_name("config.old.json")).is_err() { return; }
+                (s.failed, s.exited, s.me, s.tier) = (None, false, Value::Null, None);
+                drop(s);
+                (self.engine, self.config) = (None, None);
+            }
             "restore" | "issue_recovery" => {
                 let restore = msg["cmd"] == "restore";
                 if self.recovering || self.joining || restore == self.config.is_some() { return; }
@@ -832,7 +888,11 @@ impl App {
     /// Once a second and after anything changes: start when idle, flash for a seat, and hand the page the state if it changed.
     fn tick(&mut self, window: &Window, webview: &WebView) {
         let configured = super::config_path().exists();
-        if configured && self.config.is_none() { self.config = super::load_config(); }
+        // The settings file is the truth: a terminal command or a stopped download may have changed it.
+        if !configured { self.config = None; } else if let Some(config) = super::load_config() { self.config = Some(config); }
+        else if self.config.is_none() {
+            self.shared.lock().unwrap().failed = Some("Your settings file can't be read, so your key is out of reach. Restore the file from a backup, or use your recovery code on a computer that hasn't joined yet.".into());
+        }
         if self.joining {
             let finished = {
                 let s = self.shared.lock().unwrap();
@@ -985,6 +1045,10 @@ fn push_event(shared: &Arc<Mutex<Shared>>, text: String) {
 
 fn add_event(s: &mut Shared, text: String) {
     if s.events.front().map(|e| e.text == text).unwrap_or(false) { return; }
+    put_event(s, text);
+}
+
+fn put_event(s: &mut Shared, text: String) {
     s.events.push_front(Event { at: now_unix(), time: super::clock()[..5].to_string(), text });
     s.events.truncate(500);
     let days = s.keep_days.max(1);
@@ -1063,7 +1127,8 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
             s.session_done += 1;
             let label = receipt.status();
             s.last_receipt = Some(label.clone());
-            event(&mut s, format!("{label} · {} s", receipt.seconds));
+            // Two jobs in a row can read the same. Both count.
+            put_event(&mut s, format!("{label} · {} s", receipt.seconds));
         }
         return;
     }
@@ -1107,7 +1172,7 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
         || text.starts_with("Job did not complete") || text.starts_with("Job returned") || text.starts_with("Connection interrupted")
         || text.starts_with("Could not hand in") || text.starts_with("Downloading Ollama") || text.starts_with("Installing Ollama")
         || text.starts_with("Ollama is installed") || text.starts_with("This key is no longer active")
-        || text.starts_with("Ready. Press Start") { text.to_string() }
+        || text.starts_with("Going on without") || text.starts_with("Ready. Press Start") { text.to_string() }
     else if text.starts_with("Answered an Ask question") { "Answered an Ask question".into() }
     else if let Some(model) = text.strip_prefix("Getting the ").and_then(|v| v.split(" model").next()) { format!("Downloading {model}, one time") }
     else if let Some(gpu) = text.strip_prefix("Found ") { s.gpu = gpu.trim_end_matches('.').to_string(); return; }

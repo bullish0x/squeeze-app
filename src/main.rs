@@ -160,7 +160,8 @@ fn save_config(config: &Config) -> io::Result<()> {
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(config)?)?;
+    // On disk before the rename, so a power cut can't leave an empty file and lose the key.
+    std::fs::File::create(&tmp).and_then(|mut f| { f.write_all(&serde_json::to_vec_pretty(config)?)?; f.sync_all() })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -398,7 +399,11 @@ fn on_battery() -> bool {
 fn on_battery() -> bool { run("pmset", &["-g", "batt"]).map(|o| o.contains("'Battery Power'")).unwrap_or(false) }
 #[cfg(not(any(windows, target_os = "macos")))]
 fn on_battery() -> bool {
-    std::fs::read_to_string("/sys/class/power_supply/AC/online").map(|v| v.trim() == "0").unwrap_or(false)
+    // Laptops name the charger differently (AC, ACAD, ADP1). On battery means there is one and none is plugged in.
+    let read = |dir: &std::path::Path, name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default().trim().to_string();
+    let chargers: Vec<bool> = std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|dir| read(dir, "type") == "Mains").map(|dir| read(&dir, "online") == "1").collect();
+    !chargers.is_empty() && !chargers.contains(&true)
 }
 
 /// True while a game or other full-screen app has the screen (Windows reports this itself).
@@ -453,7 +458,7 @@ pub(crate) fn ollama_url() -> String {
     host.replace("0.0.0.0", "127.0.0.1").trim_end_matches('/').to_string()
 }
 
-/// Where jobs run: the app's own copy of Ollama while it does two at once, else the usual one.
+/// Where jobs run: the app's own copy of Ollama while it is up, else the usual one.
 pub(crate) fn work_url() -> String { pair::url().unwrap_or_else(ollama_url) }
 
 pub(crate) fn agent(timeout: u64) -> ureq::Agent {
@@ -499,18 +504,13 @@ pub(crate) fn missing_for_tier(local: &[Value], usable: &[Value]) -> Vec<String>
     }).collect()
 }
 
-fn pinned_pull_name(model: &str, spec: &Value) -> String {
-    spec["digests"].as_array().and_then(|d| d.iter().find_map(|x| x.as_str()))
-        .map(|d| format!("{model}@sha256:{}", digest_key(d)))
-        .unwrap_or_else(|| model.to_string())
-}
-
 fn model_disk_mb(name: &str) -> u64 {
     let lower = name.to_lowercase();
     if lower.contains("27b") { 18_000 } else if lower.contains("ocr") { 3_000 } else { 7_000 }
 }
 
 fn ollama_models_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("OLLAMA_MODELS").filter(|d| !d.is_empty()) { return dir.into(); }
     if cfg!(windows) {
         std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".ollama").join("models")).unwrap_or_else(|| PathBuf::from("."))
     } else {
@@ -571,31 +571,41 @@ fn sync_archive_models(config: &Config, tier: u64, pull: bool) -> Result<Vec<Val
     let needs = fetch_needs(base).ok_or("Could not reach the Squeeze to check which models are needed.")?;
     let mut usable = usable_for_tier(&needs, tier);
     let decide = usable_for_tier(&json!({"models": needs["decide"]}), tier);
-    if !decide.is_empty() && decide::supported() { usable.extend(decide); }
-    if usable.is_empty() { return Ok(Vec::new()); }
-    let mut local = local_models()?;
-    let missing = missing_for_tier(&local, &usable);
-    if !missing.is_empty() {
-        if !pull { return Err(missing.join(". ") + "."); }
-        ensure_disk_for(&usable, &local)?;
-        for spec in &usable {
-            let Some(model) = spec["model"].as_str() else { continue };
-            if model_ready(&local, spec) { continue; }
-            if local.iter().any(|i| i["name"].as_str() == Some(model)) {
-                println!("{model} is on this computer, but it is not the build the archive pinned. Getting that build.");
-            }
-            pull_model(&pinned_pull_name(model, spec))?;
-            local = local_models()?;
-            if !model_ready(&local, spec) {
-                // A digest pull can land under the digest name; also refresh the friendly tag, then check again.
-                pull_model(model)?;
-                local = local_models()?;
+    let decide = if !decide.is_empty() && decide::supported() { decide } else { Vec::new() };
+    if usable.is_empty() && decide.is_empty() { return Ok(Vec::new()); }
+    let mut local = get_models(&usable, local_models()?, pull)?;
+    // Yes/no questions are extra work. When their model can't be had, the rest goes on, and the app tries again later.
+    static TRY_AGAIN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let wait = TRY_AGAIN.lock().unwrap().is_some_and(|at| at > Instant::now());
+    if !wait || missing_for_tier(&local, &decide).is_empty() {
+        match get_models(&decide, local.clone(), pull) {
+            Ok(all) => { local = all; usable.extend(decide); }
+            Err(reason) => {
+                println!("Going on without the yes/no questions for now: {reason}");
+                *TRY_AGAIN.lock().unwrap() = Some(Instant::now() + Duration::from_secs(1800));
             }
         }
-        let still = missing_for_tier(&local, &usable);
-        if !still.is_empty() { return Err(still.join(". ") + "."); }
     }
     Ok(verified_from_local(&local, &usable))
+}
+
+/// Downloads what is missing by its ordinary name (Ollama refuses `name@sha256:...`), then checks the build Ollama reports.
+fn get_models(wanted: &[Value], mut local: Vec<Value>, pull: bool) -> Result<Vec<Value>, String> {
+    let missing = missing_for_tier(&local, wanted);
+    if missing.is_empty() { return Ok(local); }
+    if !pull { return Err(missing.join(". ") + "."); }
+    ensure_disk_for(wanted, &local)?;
+    for spec in wanted {
+        let Some(model) = spec["model"].as_str() else { continue };
+        if model_ready(&local, spec) { continue; }
+        if local.iter().any(|i| i["name"].as_str() == Some(model)) {
+            println!("{model} is on this computer, but it is not the build the archive pinned. Getting that build.");
+        }
+        pull_model(model)?;
+        local = local_models()?;
+    }
+    let still = missing_for_tier(&local, wanted);
+    if still.is_empty() { Ok(local) } else { Err(still.join(". ") + ".") }
 }
 
 pub(crate) struct Hub { pub(crate) url: String, pub(crate) token: String }
@@ -626,7 +636,7 @@ fn with_lease(request: ureq::Request, lease_id: Option<&str>) -> ureq::Request {
     if let Some(id) = lease_id { request.set("X-Lease-Id", id) } else { request }
 }
 
-fn retry_result(error: &ureq::Error) -> bool {
+pub(crate) fn retry_result(error: &ureq::Error) -> bool {
     matches!(error, ureq::Error::Transport(_) | ureq::Error::Status(429 | 500..=599, _))
 }
 
@@ -867,6 +877,7 @@ fn contribution_label(kind: &str) -> &str {
         "discovery.text" | "ollama.chat" => "Archive reading",
         "discovery.visual" => "Visual reading",
         "grok.read" => "Archive lead review",
+        "review.context" => "Chat reading",
         "review.long" | "review.deep" => "Archive review",
         "member" => "Member job",
         "member.image" => "Image job",
@@ -1082,7 +1093,11 @@ fn lend(mut config: Config) -> ! {
     let mut hub_tier = None::<u64>;
     let mut tier_key = (hardware.vram_mb, hardware.backend, config.mode.clone());
     let mut fresh = true;
-    let mut pair_failed = false;
+    // When two at once, or the app's own Ollama, last didn't work out. Both get another try after an hour.
+    let (mut pair_failed, mut own_failed) = (None::<Instant>, None::<Instant>);
+    let recently = |at: &Option<Instant>| at.is_some_and(|at| at.elapsed() < Duration::from_secs(3600));
+    let mut usual_jobs = 0u32;
+    let mut lost_at = None::<Instant>;
     // In a terminal, say once a day when a newer release is out.
     let mut update_at: Option<Instant> = None;
     let check_reviews = || {
@@ -1109,6 +1124,7 @@ fn lend(mut config: Config) -> ! {
         check_reviews();
         if hardware_at.elapsed() > Duration::from_secs(600) {
             raw_hardware = detect_hardware();
+            load_utc_offset(); // Daylight saving, or a laptop that travelled: squeeze hours follow the local clock.
             hardware_at = Instant::now();
         }
         let hardware = advertised_hardware(&raw_hardware, &config);
@@ -1208,13 +1224,12 @@ fn lend(mut config: Config) -> ! {
         let mut poll = json!({"models": offered, "paused": !hub_active, "archive_ready": archive_ready, "accepts": accepts,
                               "archive": config.squeeze_archive, "hardware": hardware, "mode": config.mode,
                               "work_notifications": config.work_notifications, "runners": cpu_runners});
-        if !pair_failed && !light_only && pair::possible(&config) { poll["parallel"] = json!(2); }
+        if !recently(&pair_failed) && !light_only && pair::possible(&config) { poll["parallel"] = json!(2); }
         let answer = match hub.post("/v1/jobs/next", poll.clone(), 30) {
             Ok(v) => v,
             Err(e) => {
                 if let ureq::Error::Status(401, _) = e {
-                    eprintln!("This key is no longer active. Thanks for squeezing with the Gang!");
-                    std::process::exit(2);
+                    fail("This key is no longer active. Thanks for squeezing with the Gang!");
                 }
                 announce_to(&mut last_reason, &format!("Waiting: {}.", hub_error(&e)));
                 wait(60);
@@ -1222,9 +1237,9 @@ fn lend(mut config: Config) -> ! {
             }
         };
         if let Some(t) = answer["me"]["tier"].as_u64() { hub_tier = Some(t); }
-        // Two at once only while the hub allows it. Otherwise the app's own copy of Ollama goes away.
+        // Two at once only while the hub allows it. The app's own copy of Ollama goes away while nothing is squeezed.
         let two = hub_active && poll["parallel"] == 2 && answer["parallel"] == 2;
-        if !two { pair::stop(); }
+        if !hub_active { pair::stop(); }
         {
             let mut l = ask_lane.lock().unwrap();
             l.ticket = answer["answer_lane"]["ticket"].as_str().map(String::from);
@@ -1259,6 +1274,12 @@ fn lend(mut config: Config) -> ! {
         }
         if job.is_null() {
             let hub_reason = answer["reason"].as_str().unwrap_or("no work right now");
+            // Nothing runs here at this point, so a job the hub still counts was lost on the way (a dropped connection).
+            // Say so, and it goes back to the queue now instead of blocking this computer for 15 minutes.
+            if hub_reason == "already busy" && lost_at.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
+                (hub_tier, fresh, lost_at) = (None, true, Some(Instant::now()));
+                continue;
+            }
             if hub_reason.starts_with("missing models") {
                 announce_to(&mut last_reason, &format!("Getting ready: {hub_reason}."));
                 set_title("The Squeeze · getting ready");
@@ -1322,20 +1343,22 @@ fn lend(mut config: Config) -> ! {
         let taken = answer["job"].clone();
         ask_lane.lock().unwrap().busy = true;
         // Yes/no questions are short, so they too run in a row while their model is loaded.
-        if two && (taken["kind"] == "ollama.chat" || taken["kind"] == decide::KIND) {
-            if pair::start(&config, &ollama_url(), &models) {
+        let on_ollama = taken["kind"] == "ollama.chat" || taken["kind"] == decide::KIND;
+        if two && on_ollama {
+            if pair::start(&config, &ollama_url(), &models, 2) {
                 let before = json!(config);
                 two_at_once(&hub, taken, &poll, &models, |finished| {
                     settle(finished, &mut recent, &recent_path, &mut session_done, &mut last_reason, &review_pending, &last_review_check);
                     let now = load_config().unwrap_or_else(|| config.clone());
                     json!(now) == before && pause_reason(&now, recent.len(), false).is_none()
                 });
-                if !pair::fits() { pair::stop(); pair_failed = true; }
+                if !pair::fits() { pair::stop(); pair_failed = Some(Instant::now()); }
                 ask_lane.lock().unwrap().busy = false;
                 continue;
             }
-            pair_failed = true;
+            pair_failed = Some(Instant::now());
         }
+        let own = on_ollama && !recently(&own_failed) && pair::start(&config, &ollama_url(), &models, 1);
         let finished = work_one(&hub, job, 1, || if job["kind"] == rapid_ocr::KIND {
             rapid_helper.ok_or_else(|| "CPU image text is off on this computer".into())
                 .and_then(|helper| helper.process(job, &hub))
@@ -1344,6 +1367,14 @@ fn lend(mut config: Config) -> ! {
         } else if member_kind.is_some() {
             runner::run_job(&hub, job, &catalog, &hardware.backend, &work_url(), &archive_models)
         } else { run_job(&hub, job, &models) });
+        if own {
+            if !pair::fits() { pair::stop(); own_failed = Some(Instant::now()); }
+        } else if on_ollama {
+            // The member's own Ollama keeps old prompts in memory. Unloading the archive's models now and then clears them.
+            if !recently(&own_failed) { own_failed = Some(Instant::now()); }
+            usual_jobs += 1;
+            if usual_jobs.is_multiple_of(25) { runner::free_vram(&ollama_url(), &archive_models); }
+        }
         ask_lane.lock().unwrap().busy = false;
         settle(finished, &mut recent, &recent_path, &mut session_done, &mut last_reason, &review_pending, &last_review_check);
     }
@@ -1387,7 +1418,7 @@ fn work_one(hub: &Hub, job: &Value, sharing: usize, run: impl FnOnce() -> Result
     // A legacy hub does not provide an idempotency key for ambiguous writes.
     if lease.is_some() {
         let mut said = String::new();
-        for delay in [1, 3, 7] {
+        for delay in [1, 3, 7, 15, 30, 60] {
             if !receipt.as_ref().is_err_and(retry_result) { break; }
             announce_to(&mut said, "Connection interrupted. Retrying the result.");
             thread::sleep(Duration::from_secs(delay));
@@ -2241,13 +2272,6 @@ mod tests {
             assert_eq!(0u64, 0);
         }
         assert!(idle_seconds() < u64::MAX);
-    }
-
-    #[test]
-    fn digest_pull_uses_the_pinned_build() {
-        let spec = json!({"model": "qwen3.5:9b", "digests": ["sha256:abc"]});
-        assert_eq!(pinned_pull_name("qwen3.5:9b", &spec), "qwen3.5:9b@sha256:abc");
-        assert_eq!(pinned_pull_name("qwen3.5:9b", &json!({"model": "qwen3.5:9b"})), "qwen3.5:9b");
     }
 
     #[test]

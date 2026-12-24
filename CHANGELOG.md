@@ -3,9 +3,20 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
-## Next
+## 0.9.3
 
+- Juicing no longer fills your computer's memory. Ollama used to keep up to 8 GB of old prompts for each model. Archive jobs now run on an Ollama of the app's own that keeps none, one job at a time or two, and it closes when you pause or quit. Macs with less than 32 GB also hold one model at a time.
+- Model downloads work again. Newer Ollama versions refused the way the app asked for a model, so some computers stayed on "Getting ready" and never started.
+- If the yes/no question model can't be downloaded, the rest of the work goes on without it.
 - Opening The Squeeze while another copy is running now shows a window that says so. It used to do nothing.
+- Updating while the app is open works. The new version is put in place, and closing and reopening the app finishes the update. On Windows, opening an old download no longer replaces a newer app.
+- Closing the window, or quitting with Cmd+Q, hands an unfinished job back right away. It used to stay locked for 15 minutes.
+- A dropped connection no longer loses finished work or leaves the app stuck on "already busy". Results and pictures are sent again, and the Ask connection comes back by itself after sleep.
+- If your key stops working, the window says so and has a Join again button. A settings file that can't be read is explained too.
+- Settings are safe if the power goes out while they are being saved, and changes made in a terminal show up in the window.
+- Pause for games can be switched off on Mac and Linux. Pause on battery works on more Linux laptops. Squeeze hours follow daylight saving and travel.
+- The disk space check looks at the folder your Ollama really uses, and the app checks your hardware less often.
+- The Android app has not changed. This release carries the same file as 0.9.1.
 
 ## 0.9.2
 

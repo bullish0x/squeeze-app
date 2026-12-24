@@ -44,7 +44,6 @@ function dayLabel(day, today) {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 // Which system the app runs on (from Rust); the browser preview counts as Windows.
-const onWindows = () => !S || !S.os || S.os === "windows";
 const MENU_STEP = {
   windows: "The Squeeze adds itself to your Start menu.",
   macos: "After the Terminal install, The Squeeze lives in ~/.squeeze and can open from ~/Applications.",
@@ -291,11 +290,13 @@ function renderMain() {
 
 
   const go = $("#btn-go");
-  const [label, ic, stop] = st === "ready" ? ["Start juicing", "play", false] : st === "stopped" ? ["Start again", "again", false] : ["Stop juicing", "stop", true];
+  // The hub refused this key for good, so starting again can't help. A new code can.
+  const ended = (S.failed || "").startsWith("This key is no longer active");
+  const [label, ic, stop] = ended ? ["Join again", "again", false] : st === "ready" ? ["Start juicing", "play", false] : st === "stopped" ? ["Start again", "again", false] : ["Stop juicing", "stop", true];
   $("#go-label").textContent = label;
   $("use", go).setAttribute("href", `#i-${ic}`);
   go.classList.toggle("stop", stop);
-  go.dataset.act = st === "ready" ? "start" : st === "stopped" ? "again" : "stop";
+  go.dataset.act = ended ? "forget" : st === "ready" ? "start" : st === "stopped" ? "again" : "stop";
 
   renderStanding(me);
   renderContributionHistory(me.history);
@@ -431,7 +432,7 @@ function renderActivity() {
   const today = dayOf(S.now || Date.now() / 1000);
   const todayJobs = ev.filter((e) => dayOf(e.at) === today && completedEvent(e)).length;
   const pill = $("#today");
-  const pillHtml = todayJobs === 0 ? "No jobs submitted today" : `<i></i>${todayJobs} ${todayJobs === 1 ? "job" : "jobs"} submitted today`;
+  const pillHtml = todayJobs === 0 ? "No jobs submitted today" : `<i></i>${todayJobs}${todayJobs >= 200 || (ev.length >= 200 && dayOf(ev.at(-1).at) === today) ? "+" : ""} ${todayJobs === 1 ? "job" : "jobs"} submitted today`;
   if (pill.innerHTML !== pillHtml) pill.innerHTML = pillHtml;
   if (sig === eventsSig) return;
   const prevTop = eventsSig ? eventsSig : null;
@@ -472,7 +473,7 @@ function guideBody(n) {
   if (n === 0) return [
     point("chip", "Small archive jobs", "This computer can check links, compare fingerprints, or help read archived posts and images. Oranges are credit awarded for the work."),
     point("lock", "Nobody can see into your computer", "The app only reaches out: to the Squeeze, to fetch work and hand in results, and to download Ollama and models. Nothing can reach in, and it never reads your files."),
-    point("pause", "You decide when", `Nothing runs until you press Start. Stop any time, let it pause ${onWindows() ? "for games or " : ""}on battery, or just close the window.`),
+    point("pause", "You decide when", `Nothing runs until you press Start. Stop any time, let it pause for games or on battery, or just close the window.`),
     point("info", "Anonymous by default", "You squeeze without a name. If you like, pick a public name for the weekly leaderboard in Settings."),
   ].join("");
   if (n === 1) {
@@ -499,7 +500,7 @@ function guideBody(n) {
     ["Gets set up, once", "It checks for Ollama, the free app that runs AI models on your computer, and downloads the archive's model if your card can run it. Downloads happen one time."],
     ["Asks for an orange", "It asks the Squeeze for a job that fits your tier. If none is waiting, it stands by and checks again on its own."],
     ["Squeezes it and hands it back", "It runs the job, sends the result to the archive, and takes the next one. Each finished orange shows up in Activity."],
-    ["Steps aside when you need it", `Press Stop any time and an unfinished orange goes back for someone else. It can also pause ${onWindows() ? "for games and " : ""}on battery.`],
+    ["Steps aside when you need it", `Press Stop any time and an unfinished orange goes back for someone else. It can also pause for games and on battery.`],
   ];
   return `<ol class="card numbered" style="margin:0">${items.map(([h, t]) => `<li><b>${h}</b><span>${t}</span></li>`).join("")}</ol>`;
 }
@@ -596,7 +597,7 @@ function buildSettings() {
       ${row("Squeeze hours", "Local time, e.g. 22-8. Blank means any time.", `<input class="field mono" id="s-hours" placeholder="22-8" spellcheck="false" value="${esc(c.hours || "")}">`)}
       ${row("Jobs per hour", "Completed jobs in the past 60 minutes. 0 means no limit", `<input class="field mono" id="s-max-hour" type="number" min="0" max="500" step="1" value="${c.max_jobs_per_hour || 0}" aria-label="Most jobs per hour">`)}
       ${row("Pause on battery", "Picks up again when you plug in", sw("pause_on_battery", c.pause_on_battery))}
-      ${onWindows() ? row("Pause for games", "And other full-screen apps", sw("pause_for_games", c.pause_for_games)) : ""}
+      ${row("Pause for games", "And other full-screen apps", sw("pause_for_games", c.pause_for_games))}
     </div>
     <h2>GPU</h2>
     <div class="card rows">
