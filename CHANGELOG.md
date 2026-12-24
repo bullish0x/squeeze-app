@@ -3,11 +3,12 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
-## Unreleased
+## 0.9.2
 
-- Two jobs at once for graphics cards, when the hub allows it. It is off for now.
-- Yes/no reading of the chat around an unclear post, for cards with 8 GB or more and Ollama 0.40.9 or later. It is off for now.
+- Two jobs at once on graphics cards, when the hub allows it. The app runs a second Ollama of its own for this, on your computer only, and closes it when you pause or quit.
+- A new kind of job: yes/no questions about unclear public posts. It is for cards with 8 GB or more and Ollama 0.40.9 or later. When the hub opens these jobs, the app downloads one more model, about 5.8 GB.
 - Short jobs hand in up to a second sooner.
+- The Android app has not changed. This release carries the same file as 0.9.1.
 
 ## 0.9.1
 

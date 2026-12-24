@@ -52,7 +52,7 @@ carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sen
   The app builds that request from an allow-list, so the hub can't ask Ollama for anything else, such as tools,
   other models or settings. The job's text, pictures and the answer stay in memory and are never shown or saved.
 - **Yes/no questions about a post** go to a small decision model in the same Ollama. The app sends only the post, the
-  chat lines around it and the questions, and returns only the scores. The hub has this work switched off for now.
+  chat lines around it and the questions, and returns only the scores. The hub decides when this work is open.
 - **When you press Start**, the app asks Ollama to download the models the hub lists for your graphics card
   (about 6.6 GB on most cards, once). If the hub switches the yes/no work on, cards with 8 GB or more fetch
   another 5.8 GB.
