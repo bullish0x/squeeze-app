@@ -1448,21 +1448,27 @@ fn two_at_once(hub: &Hub, first: Value, poll: &Value, models: &[Value], mut sett
     let mut ask = poll.clone();
     ask["beside"] = json!(digest);
     let started = Instant::now();
-    let (first, ask, stop, running) = (std::sync::Mutex::new(Some(first)), &ask, &AtomicBool::new(false), &std::sync::atomic::AtomicUsize::new(1));
+    // `busy` counts workers that have a job or are fetching the next one. The round ends when nobody is.
+    let (first, ask, stop, busy) = (std::sync::Mutex::new(Some(first)), &ask, &AtomicBool::new(false), &std::sync::atomic::AtomicUsize::new(1));
     thread::scope(|scope| {
         let (sender, finished) = std::sync::mpsc::channel();
         for _ in 0..2 {
             let (sender, mut mine) = (sender.clone(), first.lock().unwrap().take());
+            let mut idle = mine.is_none();
             scope.spawn(move || loop {
                 let job = match mine.take() {
                     Some(job) => job,
                     None if stop.load(Ordering::Relaxed) => return,
                     None => match hub.post("/v1/jobs/next", ask.clone(), 30) {
-                        Ok(answer) if !answer["job"].is_null() => { running.fetch_add(1, Ordering::Relaxed); answer["job"].clone() }
+                        Ok(answer) if !answer["job"].is_null() => {
+                            if std::mem::take(&mut idle) { busy.fetch_add(1, Ordering::Relaxed); }
+                            answer["job"].clone()
+                        }
                         // Nothing more for this model. Look again now and then while the other worker is busy.
                         Ok(_) => {
+                            if !std::mem::replace(&mut idle, true) { busy.fetch_sub(1, Ordering::Relaxed); }
                             for _ in 0..20 {
-                                if stop.load(Ordering::Relaxed) || running.load(Ordering::Relaxed) == 0 { return; }
+                                if stop.load(Ordering::Relaxed) || busy.load(Ordering::Relaxed) == 0 { return; }
                                 thread::sleep(Duration::from_secs(1));
                             }
                             continue;
@@ -1470,8 +1476,7 @@ fn two_at_once(hub: &Hub, first: Value, poll: &Value, models: &[Value], mut sett
                         Err(_) => { stop.store(true, Ordering::Relaxed); return; }
                     },
                 };
-                let result = work_one(hub, &job, running.load(Ordering::Relaxed), || run_job(hub, &job, models));
-                running.fetch_sub(1, Ordering::Relaxed);
+                let result = work_one(hub, &job, busy.load(Ordering::Relaxed), || run_job(hub, &job, models));
                 if !result.succeeded || result.receipt.is_err() || started.elapsed() > PAIR_ROUND { stop.store(true, Ordering::Relaxed); }
                 if sender.send(result).is_err() { return; }
             });
