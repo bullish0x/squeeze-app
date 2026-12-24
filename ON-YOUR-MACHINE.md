@@ -16,6 +16,7 @@ network can connect to it.
 | The hub, `https://gpu.tanggang.life` | While the app is open | Join, check in, fetch work and hand in results. If GitHub can't be reached, it is also asked for the newest app version (see the next row) |
 | `api.github.com` | About once a day while the window is open or the terminal is squeezing | Reads the newest release of this app (`bullish0x/squeeze-app`), the official source of every version. If GitHub can't be reached it asks the hub's `/v1/app` instead. When a newer version exists, the window shows a banner and the terminal prints a line, both pointing at that GitHub release. Nothing is downloaded or installed for you |
 | Ollama on this computer (`127.0.0.1:11434`, or the address in Settings or `OLLAMA_HOST`) | While squeezing | Runs the AI jobs |
+| A second Ollama of the app's own (`127.0.0.1`, on a free port) | Only while the hub allows two jobs at once | Runs two AI jobs side by side. It only listens on this computer |
 | `ollama.com` | Only if Ollama is missing and you agree to install it | Downloads Ollama's official installer |
 | `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |
 | Public `https://` websites | Link-check jobs (any computer, including CPU-only) | One `HEAD` request to see whether an archived link still works |
@@ -31,7 +32,7 @@ CPU archive matching compares small, opaque fingerprint sets in memory. It retur
 
 - `POST /v1/register` once, when you join with a code
 - `GET /v1/me`, `POST /v1/me/name` for your stats and your optional leaderboard name. The app checks updated review totals while a submitted job is pending
-- `GET /v1/needs` for the models your tier uses
+- `GET /v1/needs` for the models your tier uses. The app asks your Ollama for its version when the list has a yes/no model, which needs Ollama 0.40.9 or later
 - `POST /v1/jobs/next`, then `GET /v1/jobs/{id}/input`, `GET /v1/media/{id}`, `POST /v1/jobs/{id}/heartbeat` and `POST /v1/jobs/{id}/result` to do a job
 - `GET /v1/runner/catalog` for the list of pinned picture models
 - One WebSocket, `wss://â€¦/v1/lane`, for "Ask the archive" questions while you squeeze
@@ -50,8 +51,11 @@ carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sen
 - **Archive work and Ask answers** go to your own Ollama as a plain chat with a model already on this computer.
   The app builds that request from an allow-list, so the hub can't ask Ollama for anything else, such as tools,
   other models or settings. The job's text, pictures and the answer stay in memory and are never shown or saved.
+- **Yes/no questions about a post** go to a small decision model in the same Ollama. The app sends only the post, the
+  chat lines around it and the questions, and returns only the scores. The hub has this work switched off for now.
 - **When you press Start**, the app asks Ollama to download the models the hub lists for your graphics card
-  (about 6.6 GB on most cards, once).
+  (about 6.6 GB on most cards, once). If the hub switches the yes/no work on, cards with 8 GB or more fetch
+  another 5.8 GB.
 - **Pictures and upscaling** (off until you switch them on) run two open-source programs, pinned by SHA-256 in
   [`src/runner.rs`](src/runner.rs): [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
   (`sd-cli`) and [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (`realesrgan-ncnn-vulkan`). Each file is
@@ -91,6 +95,11 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
   macOS confirms Apple's notarization. On Linux the window downloads Ollama's GitHub `install.sh`, checks it
   against that release's `sha256sum.txt`, then asks for your password. The script still fetches Ollama's
   own bundles the way Ollama's installer does.
+- **A second copy of Ollama**, only while the hub allows two jobs at once (it is switched off there for now). An Ollama
+  that is already running can't be told to do two at once, so the app runs `ollama serve` for itself with
+  `OLLAMA_NUM_PARALLEL=2`. It uses the same model folder and downloads nothing, and it ends when you stop, pause or
+  close the app. It never starts if you set your own Ollama address, set an hourly job limit, or turned off "Start
+  Ollama if it isn't running". If a model no longer fits on the card, the app goes back to one job at a time.
 - **Small system tools** that read your hardware and whether you're busy: `nvidia-smi`, `rocm-smi`, PowerShell
   (Windows), `sysctl`, `ioreg`, `pmset` and `date` (macOS), `loginctl`, `xprintidle`, `xprop`, `df` and `date` (Linux).
   NVIDIA GPU utilization and VRAM use shown in the window are sampled locally with `nvidia-smi`. The window also keeps up to 31 successful job timings per type in memory during the current session. The timing summary is never written to disk or sent to the hub.

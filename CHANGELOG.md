@@ -3,6 +3,12 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## Unreleased
+
+- Two jobs at once for graphics cards, when the hub allows it. It is off for now.
+- Yes/no reading of the chat around an unclear post, for cards with 8 GB or more and Ollama 0.40.9 or later. It is off for now.
+- Short jobs hand in up to a second sooner.
+
 ## 0.9.1
 
 - Install The Squeeze on Android 10 or newer. Match archive excerpts with CPU or WebGPU in five-minute sessions. Optional background sessions include a countdown notification and a Stop button.

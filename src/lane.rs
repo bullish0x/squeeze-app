@@ -93,7 +93,7 @@ fn answer(job: &Value) -> Result<String, String> {
     let temperature = job["temperature"].as_f64().unwrap_or(0.2).clamp(0.0, 1.0);
     let request = json!({"model": model, "messages": messages, "stream": false, "think": false,
                          "options": {"num_ctx": 4096, "num_predict": max_tokens, "temperature": temperature}});
-    let response: Value = super::agent(60).post(&format!("{}/api/chat", super::ollama_url())).send_json(request)
+    let response: Value = super::agent(60).post(&format!("{}/api/chat", super::work_url())).send_json(request)
         .map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
     let text = response["message"]["content"].as_str().unwrap_or("").to_string();
     if text.trim().is_empty() { Err("empty answer".into()) } else { Ok(text) }

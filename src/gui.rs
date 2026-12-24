@@ -984,6 +984,7 @@ fn take_line(shared: &Arc<Mutex<Shared>>, raw: &str) {
                 "ocr.rapid" => "ocr.rapid",
                 "http.check" => "http.check",
                 "ollama.chat" => "ollama.chat",
+                "ollama.decide" => "ollama.decide",
                 "member.image" => "member.image",
                 "member.upscale" => "member.upscale",
                 _ => return,

@@ -473,7 +473,7 @@ fn run_quiet(exe: &Path, args: &[String], cwd: &Path, limit: Duration) -> Result
 }
 
 /// Graphics memory for a member job: the archive's Ollama models step aside (they load again on the next archive job).
-fn free_vram(ollama: &str, archive_models: &[String]) {
+pub(crate) fn free_vram(ollama: &str, archive_models: &[String]) {
     let Ok(ps) = agent(5).get(&format!("{ollama}/api/ps")).call() else { return };
     let loaded: Value = ps.into_json().unwrap_or_default();
     for m in loaded["models"].as_array().cloned().unwrap_or_default() {
