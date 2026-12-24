@@ -484,17 +484,38 @@ pub fn run() {
             WinEvent::UserEvent(Wake::Changed) => app.tick(&window, &webview),
             WinEvent::UserEvent(Wake::Page(msg)) => { app.command(&msg, &window); app.tick(&window, &webview); }
             WinEvent::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                end_by_deadline();
                 window.set_visible(false);
                 *control_flow = ControlFlow::Exit;
             }
             // Also reached by Cmd+Q. The job object would end the engine too, but its job would wait 15 minutes for someone else.
-            WinEvent::LoopDestroyed => if let Some(child) = app.engine.take() {
-                end_engine(child);
-                if let Some(config) = super::load_config() { leave(&config, 3); }
-            },
+            WinEvent::LoopDestroyed => {
+                end_by_deadline();
+                if std::env::var_os("SQUEEZE_TEST_STUCK").is_some() { loop { thread::park(); } }
+                if let Some(child) = app.engine.take() {
+                    end_engine(child);
+                    if let Some(config) = super::load_config() { leave(&config, 3); }
+                }
+            }
             _ => {}
         }
     });
+}
+
+/// A closed app must be gone. One that hangs while closing has no window, and keeps the next one from opening.
+/// Normal closing takes under a second, or up to about four when a job is handed back.
+fn end_by_deadline() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| { thread::spawn(|| {
+        thread::sleep(Duration::from_secs(8));
+        // Skips the shutdown steps of loaded libraries, which may be what hangs. The engine ends with this process.
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+        std::process::exit(0);
+    }); });
 }
 
 /// How the engine's message starts when the hub refuses the key.
