@@ -747,7 +747,7 @@ fn public_addrs(netloc: &str) -> io::Result<Vec<std::net::SocketAddr>> {
     Ok(addrs)
 }
 
-/// Compare sorted, unique fingerprint sets. A pair is a lead, not a verified duplicate.
+/// Compare sorted sets of numbers that stand for short runs of words in posts. A pair is a lead, not a verified duplicate.
 fn archive_match(input: &Value) -> Result<Value, String> {
     let invalid = "invalid archive matching input";
     let incoming = input["sets"].as_array().filter(|sets| (2..=96).contains(&sets.len())).ok_or(invalid)?;
@@ -847,7 +847,7 @@ fn archive_percentage(done: u64, total: u64) -> String {
 const ARCHIVE_LANES: &[(&str, &str)] = &[
     ("discovery", "Discovery windows"),
     ("ocr", "Image text"),
-    ("matching", "Archive matching"),
+    ("matching", "Duplicate checks"),
     ("links", "Link checks"),
     ("rapid", "CPU image text"),
 ];
@@ -870,7 +870,7 @@ fn contribution_history(me: &Value) -> Option<Vec<Contribution>> {
 
 fn contribution_label(kind: &str) -> &str {
     match kind {
-        "archive.match" => "Archive matching",
+        "archive.match" => "Duplicate check",
         "ocr.glm" => "Image text",
         "ocr.rapid" => "CPU image text",
         "http.check" => "Link check",
@@ -1292,11 +1292,11 @@ fn lend(mut config: Config) -> ! {
             } else if hub_reason == "no matching work right now" && rapid_helper.is_some() {
                 "waiting for CPU image text and other eligible jobs"
             } else if hub_reason == "no matching work right now" && match_enabled {
-                "waiting for CPU archive matching and other eligible jobs"
+                "waiting for duplicate checks and other jobs for this processor"
             } else if hub_reason == "no matching work right now" && config.squeeze_archive
                 && matches!(config.mode.as_str(), "cpu" | "both") && !engine()
             {
-                "no matching work right now. Enable optional CPU work with `squeeze archive-matching on`"
+                "no matching work right now. To help spot duplicate posts too, run `squeeze archive-matching on`"
             } else { hub_reason };
             announce_to(&mut last_reason, &format!("Standing by: {reason}."));
             set_title("The Squeeze · standing by");
@@ -1332,9 +1332,9 @@ fn lend(mut config: Config) -> ! {
             set_title("The Squeeze · squeezing");
             live(&format!("  Reading image text on the CPU · started {}", clock()));
         } else if job["kind"] == "archive.match" {
-            announce_to(&mut last_reason, "Squeezing a CPU archive matching job.");
+            announce_to(&mut last_reason, "Squeezing a duplicate check.");
             set_title("The Squeeze · squeezing");
-            live(&format!("  Matching archive records · started {}", clock()));
+            live(&format!("  Looking for duplicate posts · started {}", clock()));
         } else {
             announce_to(&mut last_reason, &format!("Squeezing an archive job with {model}."));
             set_title("The Squeeze · squeezing");
@@ -1363,7 +1363,7 @@ fn lend(mut config: Config) -> ! {
             rapid_helper.ok_or_else(|| "CPU image text is off on this computer".into())
                 .and_then(|helper| helper.process(job, &hub))
         } else if job["kind"] == "archive.match" && !match_enabled {
-            Err("Archive matching is off on this computer".into())
+            Err("Spotting duplicate posts is off on this computer".into())
         } else if member_kind.is_some() {
             runner::run_job(&hub, job, &catalog, &hardware.backend, &work_url(), &archive_models)
         } else { run_job(&hub, job, &models) });
@@ -1892,7 +1892,7 @@ fn setup(args: &[String]) -> Config {
     let mut name = flag(args, "--name").unwrap_or_default();
     let mut archive_matching = args.iter().any(|arg| arg == "--archive-matching");
     if interactive && !archive_matching {
-        archive_matching = ask("Help compare archive fingerprints on this CPU (y/n)", "n").eq_ignore_ascii_case("y");
+        archive_matching = ask("Help spot duplicate posts using this computer's processor? Optional, nothing to download (y/n)", "n").eq_ignore_ascii_case("y");
     }
     let default_mode = if hw.vram_mb == 0 { "cpu" } else if archive_matching { "both" } else { "gpu" };
     let (mut mode, mut limit, mut idle, mut hours) = (
@@ -2058,7 +2058,7 @@ fn main() {
                 _ => fail("Use squeeze archive-matching on or off."),
             };
             save_config(&config).expect("could not save settings");
-            println!("CPU archive matching is {}. It runs in CPU or Both mode while Archive is enabled.",
+            println!("Spotting duplicate posts is {}. It runs in CPU or Both mode while Archive is on.",
                      if config.squeeze_archive_match { "on" } else { "off" });
         }
         "rapid-ocr" => {
@@ -2099,7 +2099,7 @@ fn main() {
             }
             if config.squeeze_archive && matches!(config.mode.as_str(), "cpu" | "both") {
                 if config.squeeze_archive_match {
-                    println!("CPU archive matching is available while this computer is sharing.");
+                    println!("This computer also spots duplicate posts while it is sharing.");
                 }
                 if let Some(helper) = config.rapid_ocr {
                     if helper.ready() { println!("CPU image text is available while this computer is sharing."); }
@@ -2175,7 +2175,7 @@ mod tests {
         let items = contribution_history(&json!({"history":[row.clone(), {"at": 23}]})).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].points, 0);
-        assert_eq!(contribution_label(&items[0].kind), "Archive matching");
+        assert_eq!(contribution_label(&items[0].kind), "Duplicate check");
         assert_eq!(contribution_quality(&items[0].quality), "Pending review");
         let window = contribution_history(&json!({"history": vec![row; 24]})).unwrap();
         assert_eq!(window.len(), 20);

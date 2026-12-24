@@ -480,7 +480,7 @@ body[data-page="computer"] #rail-main { grid-column: 1/-1; overflow: auto; width
 body[data-page="history"] .history { grid-column: 1/-1; }
 body[data-page="history"] #blend-filter { width: auto; }
 body[data-page="history"] .body, body[data-page="overview"] .body {
-  grid-template-columns: minmax(0,1.85fr) minmax(300px,1fr); gap: 18px; overflow: auto;
+  grid-template-columns: minmax(0,1.85fr) minmax(300px,1fr); gap: 18px; overflow: auto; grid-auto-rows: max-content; grid-template-rows: none;
   align-content: start; padding: 20px 3.5% 12px; max-width: 1320px; margin-inline: auto; width: 100%;
 }
 body[data-page]:not([data-page=""]) .bar { padding-inline: 3.5%; justify-content: flex-start; gap: 35px; }
