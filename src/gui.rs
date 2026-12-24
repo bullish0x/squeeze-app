@@ -139,7 +139,51 @@ fn save_activity(events: &VecDeque<Event>, days: u32) {
 }
 
 /// Only one window or terminal engine at a time, so one computer never runs two copies with the same key.
-fn single_instance() -> bool { super::hold_instance_lock() }
+/// A copy that is just closing (an update, or the app moving itself into place) gets a few seconds to finish.
+fn single_instance() -> bool {
+    let since = Instant::now();
+    loop {
+        if super::hold_instance_lock() { return true; }
+        if since.elapsed() > Duration::from_secs(3) { return false; }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+const RUNNING_PAGE: &str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><title>The Squeeze</title>
+<style>:root{color-scheme:light dark}body{margin:0;height:100vh;display:grid;align-content:center;gap:10px;padding:0 36px;box-sizing:border-box;
+font:16px/1.5 system-ui,sans-serif;background:light-dark(#f5f5f6,#0e0e10);color:light-dark(#17171a,#f2f2f4)}
+h1{font-size:21px;margin:0}h1::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;background:#ff7a00;margin-right:10px}
+p{margin:0}</style><h1>The Squeeze is already running</h1>
+<p>Another copy is open on this computer, in its own window or in the background.</p>
+<p>Look for its window first. If there isn't one, stop the copy in the background or restart the computer, then open The Squeeze again.</p></html>"#;
+
+/// Opening the app while another copy runs used to do nothing at all. Say why instead. Closing this changes nothing.
+fn already_running() {
+    let event_loop = EventLoopBuilder::<Wake>::with_user_event().build();
+    let Ok(window) = WindowBuilder::new().with_title("The Squeeze").with_inner_size(LogicalSize::new(520.0, 260.0))
+        .with_resizable(false).with_window_icon(window_icon()).build(&event_loop) else { return };
+    // Its own web files, because the running copy is using the usual ones.
+    let mut context = WebContext::new(Some(std::env::temp_dir().join("squeeze-notice")));
+    let builder = WebViewBuilder::new_with_web_context(&mut context).with_html(RUNNING_PAGE).with_devtools(false);
+    #[cfg(any(windows, target_os = "macos"))]
+    let page = builder.build(&window);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let page = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let Some(place) = window.default_vbox() else { return };
+        builder.build_gtk(place)
+    };
+    let Ok(page) = page else { return };
+    #[cfg(target_os = "macos")]
+    let _menu = mac_menu();
+    window.set_focus();
+    event_loop.run(move |event, _, control_flow| {
+        let _keep = (&page, &context, &window);
+        *control_flow = ControlFlow::Wait;
+        if let WinEvent::WindowEvent { event: WindowEvent::CloseRequested, .. } = event { *control_flow = ControlFlow::Exit; }
+    });
+}
 
 #[cfg(windows)]
 fn install_dir() -> Option<PathBuf> {
@@ -307,7 +351,7 @@ fn mac_menu() -> muda::Menu {
 
 pub fn run() {
     super::load_utc_offset();
-    if !single_instance() { return; }
+    if !single_instance() { return already_running(); }
     let installed_note = install();
     if installed_note.as_deref() == Some("relaunched") { return; }
 

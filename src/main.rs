@@ -207,12 +207,15 @@ pub(crate) fn local_ollama_host(host: &str) -> bool {
 pub(crate) fn hold_instance_lock() -> bool {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
         use windows_sys::Win32::System::Threading::CreateMutexW;
         let name: Vec<u16> = "Local\\TangGangSqueezeWindow".encode_utf16().chain(Some(0)).collect();
         unsafe {
-            CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-            GetLastError() != ERROR_ALREADY_EXISTS
+            let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            let free = GetLastError() != ERROR_ALREADY_EXISTS;
+            // Only the copy that got it keeps it, so asking again later gives a true answer.
+            if !free && !handle.is_null() { CloseHandle(handle); }
+            free
         }
     }
     #[cfg(not(windows))]

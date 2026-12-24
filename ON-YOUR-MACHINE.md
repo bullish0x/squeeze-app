@@ -76,6 +76,7 @@ carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sen
   Pictures or Upscaling.
 - **Temporary folder:** one `squeeze-jâ€¦` folder per picture job, deleted when the job ends (and swept on the next
   start). While installing Ollama, its installer is downloaded there and deleted afterwards.
+  A `squeeze-notice` folder holds the browser data of the small "already running" window, if you ever see it.
 - **Windows:** the first time it opens, the app copies itself to `%LOCALAPPDATA%\Programs\TangGangSqueeze` and
   adds "The Squeeze" to the Start menu and the desktop. A later download updates that same copy when you run it.
 - **macOS:** the Terminal install puts the app in `~/.squeeze`. On first open it can write an unsigned

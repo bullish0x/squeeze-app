@@ -3,6 +3,10 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## Next
+
+- Opening The Squeeze while another copy is running now shows a window that says so. It used to do nothing.
+
 ## 0.9.2
 
 - Two jobs at once on graphics cards, when the hub allows it. The app runs a second Ollama of its own for this, on your computer only, and closes it when you pause or quit.
