@@ -123,8 +123,10 @@ fn run(hub: &str, lane: &Lane) {
         };
         let models = if answers { installed() } else { Vec::new() };
         if !send(&mut socket, json!({"type": "hello", "models": models, "busy": busy, "answers": answers, "work": work, "app": env!("CARGO_PKG_VERSION")})) { continue; }
-        let mut pinged = Instant::now();
+        // The hub answers every ping. A minute and a half of silence means the connection died, say while the computer slept.
+        let (mut pinged, mut heard) = (Instant::now(), Instant::now());
         loop {
+            if heard.elapsed() > Duration::from_secs(90) { break; }
             let (newest, on, now_busy) = { let s = lane.lock().unwrap(); (s.ticket.clone(), s.on && s.answers == answers && s.work == work, s.busy) };
             // Paused, stopped squeezing, or the hub stopped offering the lane: close the socket.
             let Some(newest) = newest.filter(|_| on) else { let _ = socket.close(None); let _ = socket.flush(); break };
@@ -141,7 +143,9 @@ fn run(hub: &str, lane: &Lane) {
                 if socket.send(Message::text("ping")).is_err() { break; }
                 pinged = Instant::now();
             }
-            match socket.read() {
+            let read = socket.read();
+            if read.is_ok() { heard = Instant::now(); }
+            match read {
                 Ok(Message::Text(text)) => {
                     if text.as_str() == "pong" { continue; }
                     let Ok(msg) = serde_json::from_str::<Value>(text.as_str()) else { continue };
@@ -162,6 +166,7 @@ fn run(hub: &str, lane: &Lane) {
                     };
                     let answered = reply["type"] == "answer";
                     if !send(&mut socket, reply) { break; }
+                    heard = Instant::now(); // A long answer is not silence.
                     if answered { println!("[{}] Answered an Ask question.", &super::clock()[..5]); }
                 }
                 Ok(Message::Close(_)) => break,

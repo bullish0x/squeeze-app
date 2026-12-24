@@ -160,7 +160,8 @@ fn save_config(config: &Config) -> io::Result<()> {
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(config)?)?;
+    // On disk before the rename, so a power cut can't leave an empty file and lose the key.
+    std::fs::File::create(&tmp).and_then(|mut f| { f.write_all(&serde_json::to_vec_pretty(config)?)?; f.sync_all() })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -398,7 +399,11 @@ fn on_battery() -> bool {
 fn on_battery() -> bool { run("pmset", &["-g", "batt"]).map(|o| o.contains("'Battery Power'")).unwrap_or(false) }
 #[cfg(not(any(windows, target_os = "macos")))]
 fn on_battery() -> bool {
-    std::fs::read_to_string("/sys/class/power_supply/AC/online").map(|v| v.trim() == "0").unwrap_or(false)
+    // Laptops name the charger differently (AC, ACAD, ADP1). On battery means there is one and none is plugged in.
+    let read = |dir: &std::path::Path, name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default().trim().to_string();
+    let chargers: Vec<bool> = std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|dir| read(dir, "type") == "Mains").map(|dir| read(&dir, "online") == "1").collect();
+    !chargers.is_empty() && !chargers.contains(&true)
 }
 
 /// True while a game or other full-screen app has the screen (Windows reports this itself).
@@ -505,6 +510,7 @@ fn model_disk_mb(name: &str) -> u64 {
 }
 
 fn ollama_models_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("OLLAMA_MODELS").filter(|d| !d.is_empty()) { return dir.into(); }
     if cfg!(windows) {
         std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".ollama").join("models")).unwrap_or_else(|| PathBuf::from("."))
     } else {
@@ -630,7 +636,7 @@ fn with_lease(request: ureq::Request, lease_id: Option<&str>) -> ureq::Request {
     if let Some(id) = lease_id { request.set("X-Lease-Id", id) } else { request }
 }
 
-fn retry_result(error: &ureq::Error) -> bool {
+pub(crate) fn retry_result(error: &ureq::Error) -> bool {
     matches!(error, ureq::Error::Transport(_) | ureq::Error::Status(429 | 500..=599, _))
 }
 
@@ -871,6 +877,7 @@ fn contribution_label(kind: &str) -> &str {
         "discovery.text" | "ollama.chat" => "Archive reading",
         "discovery.visual" => "Visual reading",
         "grok.read" => "Archive lead review",
+        "review.context" => "Chat reading",
         "review.long" | "review.deep" => "Archive review",
         "member" => "Member job",
         "member.image" => "Image job",
@@ -1086,7 +1093,11 @@ fn lend(mut config: Config) -> ! {
     let mut hub_tier = None::<u64>;
     let mut tier_key = (hardware.vram_mb, hardware.backend, config.mode.clone());
     let mut fresh = true;
-    let (mut pair_failed, mut own_failed, mut usual_jobs) = (false, false, 0u32);
+    // When two at once, or the app's own Ollama, last didn't work out. Both get another try after an hour.
+    let (mut pair_failed, mut own_failed) = (None::<Instant>, None::<Instant>);
+    let recently = |at: &Option<Instant>| at.is_some_and(|at| at.elapsed() < Duration::from_secs(3600));
+    let mut usual_jobs = 0u32;
+    let mut lost_at = None::<Instant>;
     // In a terminal, say once a day when a newer release is out.
     let mut update_at: Option<Instant> = None;
     let check_reviews = || {
@@ -1113,6 +1124,7 @@ fn lend(mut config: Config) -> ! {
         check_reviews();
         if hardware_at.elapsed() > Duration::from_secs(600) {
             raw_hardware = detect_hardware();
+            load_utc_offset(); // Daylight saving, or a laptop that travelled: squeeze hours follow the local clock.
             hardware_at = Instant::now();
         }
         let hardware = advertised_hardware(&raw_hardware, &config);
@@ -1212,13 +1224,12 @@ fn lend(mut config: Config) -> ! {
         let mut poll = json!({"models": offered, "paused": !hub_active, "archive_ready": archive_ready, "accepts": accepts,
                               "archive": config.squeeze_archive, "hardware": hardware, "mode": config.mode,
                               "work_notifications": config.work_notifications, "runners": cpu_runners});
-        if !pair_failed && !light_only && pair::possible(&config) { poll["parallel"] = json!(2); }
+        if !recently(&pair_failed) && !light_only && pair::possible(&config) { poll["parallel"] = json!(2); }
         let answer = match hub.post("/v1/jobs/next", poll.clone(), 30) {
             Ok(v) => v,
             Err(e) => {
                 if let ureq::Error::Status(401, _) = e {
-                    eprintln!("This key is no longer active. Thanks for squeezing with the Gang!");
-                    std::process::exit(2);
+                    fail("This key is no longer active. Thanks for squeezing with the Gang!");
                 }
                 announce_to(&mut last_reason, &format!("Waiting: {}.", hub_error(&e)));
                 wait(60);
@@ -1263,6 +1274,12 @@ fn lend(mut config: Config) -> ! {
         }
         if job.is_null() {
             let hub_reason = answer["reason"].as_str().unwrap_or("no work right now");
+            // Nothing runs here at this point, so a job the hub still counts was lost on the way (a dropped connection).
+            // Say so, and it goes back to the queue now instead of blocking this computer for 15 minutes.
+            if hub_reason == "already busy" && lost_at.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
+                (hub_tier, fresh, lost_at) = (None, true, Some(Instant::now()));
+                continue;
+            }
             if hub_reason.starts_with("missing models") {
                 announce_to(&mut last_reason, &format!("Getting ready: {hub_reason}."));
                 set_title("The Squeeze · getting ready");
@@ -1335,13 +1352,13 @@ fn lend(mut config: Config) -> ! {
                     let now = load_config().unwrap_or_else(|| config.clone());
                     json!(now) == before && pause_reason(&now, recent.len(), false).is_none()
                 });
-                if !pair::fits() { pair::stop(); pair_failed = true; }
+                if !pair::fits() { pair::stop(); pair_failed = Some(Instant::now()); }
                 ask_lane.lock().unwrap().busy = false;
                 continue;
             }
-            pair_failed = true;
+            pair_failed = Some(Instant::now());
         }
-        let own = on_ollama && !own_failed && pair::start(&config, &ollama_url(), &models, 1);
+        let own = on_ollama && !recently(&own_failed) && pair::start(&config, &ollama_url(), &models, 1);
         let finished = work_one(&hub, job, 1, || if job["kind"] == rapid_ocr::KIND {
             rapid_helper.ok_or_else(|| "CPU image text is off on this computer".into())
                 .and_then(|helper| helper.process(job, &hub))
@@ -1351,10 +1368,10 @@ fn lend(mut config: Config) -> ! {
             runner::run_job(&hub, job, &catalog, &hardware.backend, &work_url(), &archive_models)
         } else { run_job(&hub, job, &models) });
         if own {
-            if !pair::fits() { pair::stop(); own_failed = true; }
+            if !pair::fits() { pair::stop(); own_failed = Some(Instant::now()); }
         } else if on_ollama {
             // The member's own Ollama keeps old prompts in memory. Unloading the archive's models now and then clears them.
-            own_failed = true;
+            if !recently(&own_failed) { own_failed = Some(Instant::now()); }
             usual_jobs += 1;
             if usual_jobs % 25 == 0 { runner::free_vram(&ollama_url(), &archive_models); }
         }
@@ -1401,7 +1418,7 @@ fn work_one(hub: &Hub, job: &Value, sharing: usize, run: impl FnOnce() -> Result
     // A legacy hub does not provide an idempotency key for ambiguous writes.
     if lease.is_some() {
         let mut said = String::new();
-        for delay in [1, 3, 7] {
+        for delay in [1, 3, 7, 15, 30, 60] {
             if !receipt.as_ref().is_err_and(retry_result) { break; }
             announce_to(&mut said, "Connection interrupted. Retrying the result.");
             thread::sleep(Duration::from_secs(delay));

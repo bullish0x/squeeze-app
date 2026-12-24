@@ -551,8 +551,16 @@ pub fn run_job(hub: &Hub, job: &Value, catalog: &Value, backend: &str, ollama: &
     };
     let bytes = std::fs::read(&file).map_err(|_| "the runner made no picture".to_string())?;
     if bytes.len() > 80_000_000 { return Err("the picture is too large to hand in".into()); }
-    super::with_lease(agent(300).put(&format!("{}/v1/jobs/{id}/file", hub.url)), job["lease_id"].as_str()).set("authorization", &format!("Bearer {}", hub.token))
-        .set("content-type", content_type).send_bytes(&bytes).map_err(|e| hub_error(&e))?;
+    let upload = || super::with_lease(agent(300).put(&format!("{}/v1/jobs/{id}/file", hub.url)), job["lease_id"].as_str())
+        .set("authorization", &format!("Bearer {}", hub.token)).set("content-type", content_type).send_bytes(&bytes);
+    let mut sent = upload();
+    // Minutes of work went into this picture, so a short network drop must not throw it away.
+    for delay in [3, 15, 45] {
+        if !sent.as_ref().is_err_and(super::retry_result) { break; }
+        std::thread::sleep(Duration::from_secs(delay));
+        sent = upload();
+    }
+    sent.map_err(|e| hub_error(&e))?;
     drop(cleanup);
     Ok(json!({"file": true, "bytes": bytes.len()}))
 }
