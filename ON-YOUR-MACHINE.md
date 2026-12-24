@@ -98,7 +98,7 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
 - **A second copy of Ollama**, only while the hub allows two jobs at once (it is switched off there for now). An Ollama
   that is already running can't be told to do two at once, so the app runs `ollama serve` for itself with
   `OLLAMA_NUM_PARALLEL=2`. It uses the same model folder and downloads nothing, and it ends when you stop, pause or
-  close the app. It never starts if you set your own Ollama address, set an hourly job limit, or turned off "Start
+  close the app. It never starts if you typed an Ollama address in Settings, set an hourly job limit, or turned off "Start
   Ollama if it isn't running". If a model no longer fits on the card, the app goes back to one job at a time.
 - **Small system tools** that read your hardware and whether you're busy: `nvidia-smi`, `rocm-smi`, PowerShell
   (Windows), `sysctl`, `ioreg`, `pmset` and `date` (macOS), `loginctl`, `xprintidle`, `xprop`, `df` and `date` (Linux).

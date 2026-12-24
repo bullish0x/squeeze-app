@@ -44,9 +44,9 @@ fn command(binary: &Path) -> Command {
     command
 }
 
-/// Members who chose their own Ollama address, told the app not to start Ollama, or limit jobs per hour keep one at a time.
+/// Members who typed an Ollama address in Settings, told the app not to start Ollama, or limit jobs per hour keep one at a time.
 pub fn possible(config: &Config) -> bool {
-    config.start_ollama && config.max_jobs_per_hour == 0 && config.ollama.trim().is_empty() && std::env::var_os("OLLAMA_HOST").is_none()
+    config.start_ollama && config.max_jobs_per_hour == 0 && config.ollama.trim().is_empty()
 }
 
 /// False when it stopped answering, or when two at once pushed a model partly out of the card's memory.
