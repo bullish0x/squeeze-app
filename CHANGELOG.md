@@ -3,7 +3,7 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
-## Next
+## 0.9.3
 
 - Juicing no longer fills your computer's memory. Ollama used to keep up to 8 GB of old prompts for each model. Archive jobs now run on an Ollama of the app's own that keeps none, one job at a time or two, and it closes when you pause or quit. Macs with less than 32 GB also hold one model at a time.
 - Model downloads work again. Newer Ollama versions refused the way the app asked for a model, so some computers stayed on "Getting ready" and never started.
@@ -16,6 +16,7 @@ The release workflow copies the `## X.Y.Z` section below into that release's not
 - Settings are safe if the power goes out while they are being saved, and changes made in a terminal show up in the window.
 - Pause for games can be switched off on Mac and Linux. Pause on battery works on more Linux laptops. Squeeze hours follow daylight saving and travel.
 - The disk space check looks at the folder your Ollama really uses, and the app checks your hardware less often.
+- The Android app has not changed. This release carries the same file as 0.9.1.
 
 ## 0.9.2
 

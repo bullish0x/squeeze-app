@@ -1373,7 +1373,7 @@ fn lend(mut config: Config) -> ! {
             // The member's own Ollama keeps old prompts in memory. Unloading the archive's models now and then clears them.
             if !recently(&own_failed) { own_failed = Some(Instant::now()); }
             usual_jobs += 1;
-            if usual_jobs % 25 == 0 { runner::free_vram(&ollama_url(), &archive_models); }
+            if usual_jobs.is_multiple_of(25) { runner::free_vram(&ollama_url(), &archive_models); }
         }
         ask_lane.lock().unwrap().busy = false;
         settle(finished, &mut recent, &recent_path, &mut session_done, &mut last_reason, &review_pending, &last_review_check);

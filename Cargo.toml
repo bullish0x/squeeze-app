@@ -1,6 +1,6 @@
 [package]
 name = "tanggang-squeeze"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2021"
 description = "The Squeeze: the Tang Gang's pool of spare GPUs and CPUs"
 license = "Apache-2.0"
