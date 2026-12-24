@@ -1318,7 +1318,8 @@ fn lend(mut config: Config) -> ! {
         }
         let taken = answer["job"].clone();
         ask_lane.lock().unwrap().busy = true;
-        if two && taken["kind"] == "ollama.chat" {
+        // Yes/no questions are short, so they too run in a row while their model is loaded.
+        if two && (taken["kind"] == "ollama.chat" || taken["kind"] == decide::KIND) {
             if pair::start(&config, &ollama_url(), &models) {
                 let before = json!(config);
                 two_at_once(&hub, taken, &poll, &models, |finished| {
