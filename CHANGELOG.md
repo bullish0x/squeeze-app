@@ -5,7 +5,10 @@ The release workflow copies the `## X.Y.Z` section below into that release's not
 
 ## Next
 
-- Two jobs at once no longer fills your computer's memory. The app's own Ollama used to keep up to 8 GB of old prompts for each model, and now it keeps none. Macs with less than 32 GB also hold one model at a time instead of two.
+- Juicing no longer fills your computer's memory. Ollama used to keep up to 8 GB of old prompts for each model. Archive jobs now run on an Ollama of the app's own that keeps none, one job at a time or two, and it closes when you pause or quit. Macs with less than 32 GB also hold one model at a time.
+- Model downloads work again. Newer Ollama versions refused the way the app asked for a model, so some computers stayed on "Getting ready" and never started.
+- If the yes/no question model can't be downloaded, the rest of the work goes on without it.
+- Opening The Squeeze while another copy is running now shows a window that says so. It used to do nothing.
 
 ## 0.9.2
 

@@ -1,6 +1,6 @@
-//! Two jobs at once. Ollama runs one request at a time per model unless it is started with OLLAMA_NUM_PARALLEL, and
-//! the copy a member already has running can't be told that. So when the hub allows two jobs, the app starts a second
-//! `ollama serve` of its own: this computer only, on a free port, with the same model folder. It ends with the app.
+//! The app's own Ollama. The copy a member already has running can't be told to run two jobs at once, or to stop keeping
+//! old prompts in memory (up to 8 GB for each model). So archive jobs run on a second `ollama serve` that the app starts:
+//! this computer only, on a free port, with the same model folder. It ends when juicing pauses or the app closes.
 use super::{agent, ollama_binary, Config};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-struct Pair { url: String, child: Child, #[cfg(windows)] _job: Job }
+struct Pair { url: String, jobs: usize, child: Child, #[cfg(windows)] _job: Job }
 static PAIR: Mutex<Option<Pair>> = Mutex::new(None);
 
 /// The address of the app's own Ollama while it runs.
@@ -44,12 +44,13 @@ fn command(binary: &Path) -> Command {
     command
 }
 
-/// Members who typed an Ollama address in Settings, told the app not to start Ollama, or limit jobs per hour keep one at a time.
-pub fn possible(config: &Config) -> bool {
-    config.start_ollama && config.max_jobs_per_hour == 0 && config.ollama.trim().is_empty()
-}
+/// Members who typed an Ollama address in Settings, or told the app not to start Ollama, keep their own copy only.
+pub fn allowed(config: &Config) -> bool { config.start_ollama && config.ollama.trim().is_empty() }
 
-/// False when it stopped answering, or when two at once pushed a model partly out of the card's memory.
+/// Two at once also needs no limit on jobs per hour.
+pub fn possible(config: &Config) -> bool { allowed(config) && config.max_jobs_per_hour == 0 }
+
+/// False when it stopped answering, or when a model is partly out of the card's memory.
 pub fn fits() -> bool {
     let Some(url) = url() else { return false };
     let Some(ps) = agent(5).get(&format!("{url}/api/ps")).call().ok().and_then(|r| r.into_json::<Value>().ok()) else { return false };
@@ -77,15 +78,18 @@ fn service_models(home: Option<&Path>, service: &Path) -> Option<PathBuf> {
     (!home.is_some_and(|h| has(&h.join(".ollama").join("models"))) && has(service)).then(|| service.to_path_buf())
 }
 
-/// Starts it, or does nothing. `models` are the archive models this computer has ready.
-pub fn start(config: &Config, main: &str, models: &[Value]) -> bool {
-    if alive() { return true; }
-    if !possible(config) || models.is_empty() { return false; }
+/// Starts it for one or two `jobs` at a time, or does nothing. `models` are the archive models this computer has ready.
+pub fn start(config: &Config, main: &str, models: &[Value], jobs: usize) -> bool {
+    if alive() {
+        if PAIR.lock().unwrap().as_ref().is_some_and(|p| p.jobs == jobs) { return true; }
+        stop();
+    }
+    if !allowed(config) || models.is_empty() { return false; }
     let Some(binary) = ollama_binary() else { return false };
     let Ok(port) = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()) else { return false };
     let mut command = command(&binary);
     command.stdout(Stdio::null()).stderr(Stdio::null())
-        .env("OLLAMA_HOST", format!("127.0.0.1:{port}")).env("OLLAMA_NUM_PARALLEL", "2")
+        .env("OLLAMA_HOST", format!("127.0.0.1:{port}")).env("OLLAMA_NUM_PARALLEL", jobs.to_string())
         .env("OLLAMA_KEEP_ALIVE", "5m")
         // Without this the engine keeps old prompts in ordinary memory, up to 8 GB for each model. Archive jobs never reuse them.
         .env("LLAMA_ARG_CACHE_RAM", "0")
@@ -103,7 +107,7 @@ pub fn start(config: &Config, main: &str, models: &[Value]) -> bool {
     #[cfg(windows)]
     if !job.hold(&child) { let mut child = child; let _ = child.kill(); return false; }
     let url = format!("http://127.0.0.1:{port}");
-    *PAIR.lock().unwrap() = Some(Pair { url: url.clone(), child, #[cfg(windows)] _job: job });
+    *PAIR.lock().unwrap() = Some(Pair { url: url.clone(), jobs, child, #[cfg(windows)] _job: job });
     let since = Instant::now();
     while since.elapsed() < Duration::from_secs(30) && alive() {
         if let Some(have) = tags(&url) {
