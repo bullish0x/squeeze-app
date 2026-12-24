@@ -119,7 +119,7 @@ function detailText() {
   if (S.progress) return `Downloading ${S.progress[1]}. This happens once.`;
   if (st === "squeezing") {
     const current = {
-      "archive.match": "Comparing archive fingerprints on your CPU.",
+      "archive.match": "Looking for duplicate posts with this computer's processor.",
       "ocr.rapid": "Reading image text on your CPU.",
       "http.check": "Checking an archived link.",
       "ollama.chat": "Running an archive model job.",
@@ -132,8 +132,8 @@ function detailText() {
   if (st === "standing by") {
     const c = S.config || {};
     if (c.squeeze_archive && c.rapid_ocr && ["cpu", "both"].includes(c.mode)) return "Waiting for eligible jobs. CPU image text is configured.";
-    if (c.squeeze_archive && c.squeeze_archive_match && ["cpu", "both"].includes(c.mode)) return "Ready for CPU archive matching and other eligible jobs. It checks again automatically.";
-    if (c.squeeze_archive && ["cpu", "both"].includes(c.mode)) return "Waiting for eligible jobs. Enable CPU archive matching in Settings to help compare archive fingerprints.";
+    if (c.squeeze_archive && c.squeeze_archive_match && ["cpu", "both"].includes(c.mode)) return "Ready to spot duplicate posts and do other jobs. It checks again automatically.";
+    if (c.squeeze_archive && ["cpu", "both"].includes(c.mode)) return "Waiting for eligible jobs. Turn on Spot duplicate posts in Settings to get more of them.";
     return "Ready and waiting for jobs that fit this computer.";
   }
   if (st === "in line") {
@@ -149,11 +149,11 @@ function detailText() {
 }
 
 const archiveLanes = [
-  ["discovery", "Discovery windows"], ["ocr", "Image text"], ["matching", "Archive matching"],
+  ["discovery", "Discovery windows"], ["ocr", "Image text"], ["matching", "Duplicate checks"],
   ["links", "Link checks"], ["rapid", "CPU image text"],
 ];
 const contributionKinds = {
-  "archive.match": "Archive matching", "ocr.glm": "Image text", "ocr.rapid": "CPU image text",
+  "archive.match": "Duplicate check", "ocr.glm": "Image text", "ocr.rapid": "CPU image text",
   "http.check": "Link check", "discovery.text": "Archive reading", "ollama.chat": "Archive reading",
   "discovery.visual": "Visual reading", "grok.read": "Archive lead review", "review.long": "Archive review",
   "review.deep": "Archive review", "review.context": "Chat reading", member: "Member job", "member.image": "Image job", "member.upscale": "Upscale job",
@@ -216,7 +216,7 @@ function renderProgress(archive) {
     meter.max = archive.total;
     meter.value = archive.done;
   }
-  const labels = { discovery: "Discovery", ocr: "Image text", matching: "Matching", links: "Link checks", rapid: "CPU image text" };
+  const labels = { discovery: "Discovery", ocr: "Image text", matching: "Duplicates", links: "Link checks", rapid: "CPU image text" };
   const lanes = archiveLanes.map(([key, name]) => {
     const part = ok && archive.lanes?.[key];
     const valid = validProgress(part);
@@ -237,7 +237,7 @@ function showPage(next) {
 
 const jobs = {
   "ocr.rapid": ["Reading image text", "RapidOCR · CPU · Archive"],
-  "archive.match": ["Matching archives", "Fingerprint comparison · CPU"],
+  "archive.match": ["Duplicate check", "Looking for posts that repeat the same words"],
   "http.check": ["Checking a link", "Link checks · CPU · Archive"],
   "member.image": ["Creating an image", "Image generation · GPU"],
   "member.upscale": ["Upscaling an image", "Image enhancement · GPU"],
@@ -407,7 +407,7 @@ function renderRail() {
     const [load, used, total] = S.gpu_usage;
     html += `<p class="muted">System-wide GPU use · ${load}% · ${(used / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} GiB VRAM</p>`;
   }
-  const timingLabels = { "archive.match": "CPU archive matching", "ocr.rapid": "CPU image text", "http.check": "Link checks", "ollama.chat": "Archive model jobs", "ollama.decide": "Chat reading", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
+  const timingLabels = { "archive.match": "Duplicate checks", "ocr.rapid": "CPU image text", "http.check": "Link checks", "ollama.chat": "Archive model jobs", "ollama.decide": "Chat reading", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
   const timings = Array.isArray(S.timings) ? S.timings : [];
   if (timings.length) {
     html += `<div class="runs"><h3>Observed job times</h3>
@@ -471,7 +471,7 @@ function guideBody(n) {
     point("lock", "Reaches out, never in", "It never reads your files."),
   ].join("")}</div>`;
   if (n === 0) return [
-    point("chip", "Small archive jobs", "This computer can check links, compare fingerprints, or help read archived posts and images. Oranges are credit awarded for the work."),
+    point("chip", "Small archive jobs", "This computer can check links, spot duplicate posts, or help read archived posts and images. Oranges are credit awarded for the work."),
     point("lock", "Nobody can see into your computer", "The app only reaches out: to the Squeeze, to fetch work and hand in results, and to download Ollama and models. Nothing can reach in, and it never reads your files."),
     point("pause", "You decide when", `Nothing runs until you press Start. Stop any time, let it pause for games or on battery, or just close the window.`),
     point("info", "Anonymous by default", "You squeeze without a name. If you like, pick a public name for the weekly leaderboard in Settings."),
@@ -695,7 +695,7 @@ function renderSqueeze() {
   squeezeSig = sig;
   const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset : null;
   el.innerHTML = row("Archive", "Reading and checking for the Tang Gang Life Archive", sw("squeeze_archive", c.squeeze_archive !== false))
-    + `<label class="row"><div><div class="t">CPU archive matching</div><div class="h">Compare archive fingerprints without Ollama in CPU or Both mode when Archive is enabled.</div></div><span class="switch"><input type="checkbox" aria-label="CPU archive matching" data-key="squeeze_archive_match"${c.squeeze_archive_match ? " checked" : ""}><span></span></span></label>`
+    + `<label class="row"><div><div class="t">Spot duplicate posts</div><div class="h">Uses this computer's processor, with nothing to download. Works when Archive is on and Use is set to CPU or Both.</div></div><span class="switch"><input type="checkbox" aria-label="Spot duplicate posts" data-key="squeeze_archive_match"${c.squeeze_archive_match ? " checked" : ""}><span></span></span></label>`
     + member.map((k) => kindRow(k, c)).join("");
   // Keep the keyboard where it was across redraws.
   if (focused) {

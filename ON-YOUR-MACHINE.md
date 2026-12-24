@@ -26,7 +26,7 @@ recognized text to the existing result endpoint. An owner-installed pinned helpe
 The app passes no credentials or environment, writes no OCR input or output files, and never installs Python,
 dependencies or models. The optional operator setup is described in [CPU OCR](CPU-OCR.md).
 
-CPU archive matching compares small, opaque fingerprint sets in memory. It returns pair indexes and overlap counts to the usual hub result endpoint. It needs no Ollama, additional network requests, downloads, or storage.
+Spotting duplicate posts compares sets of random numbers in memory. Each number stands for three words in a row in a public post, and the text itself is not sent. The app returns which sets overlap and by how much, to the usual hub result endpoint. It needs no Ollama, additional network requests, downloads, or storage.
 
 **The hub.** The app talks to these hub addresses, all over HTTPS with your key:
 
@@ -116,7 +116,7 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
 |---|---|---|
 | Archive work | **On** | Settings â†’ What I squeeze â†’ Archive |
 | CPU image text (Windows x64, Linux x64/ARM64, macOS 15+ Intel/Apple silicon) | Off | `squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256`, with the operator-installed helper and CPU or Both mode. |
-| CPU archive matching | Off | Settings â†’ What I squeeze or `squeeze archive-matching on`. Uses CPU/Both mode when Archive is enabled. |
+| Spot duplicate posts | Off | Settings â†’ What I squeeze or `squeeze archive-matching on`. Uses CPU/Both mode when Archive is enabled. |
 | Answer Ask questions (Mid GPU and up) | **On** | Settings â†’ Answer Ask questions |
 | Start Ollama if it isn't running | **On** | Settings |
 | Pause on battery, pause for games | **On** | Settings |

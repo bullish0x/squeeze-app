@@ -15,6 +15,8 @@ The release workflow copies the `## X.Y.Z` section below into that release's not
 - If your key stops working, the window says so and has a Join again button. A settings file that can't be read is explained too.
 - Settings are safe if the power goes out while they are being saved, and changes made in a terminal show up in the window.
 - Pause for games can be switched off on Mac and Linux. Pause on battery works on more Linux laptops. Squeeze hours follow daylight saving and travel.
+- "Archive fingerprints" is now called what it is: spotting duplicate posts. It is optional, uses the processor and downloads nothing.
+- The main card no longer covers the one below it in a small window.
 - The disk space check looks at the folder your Ollama really uses, and the app checks your hardware less often.
 - The Android app has not changed. This release carries the same file as 0.9.1.
 
