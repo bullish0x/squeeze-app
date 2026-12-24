@@ -124,6 +124,7 @@ function detailText() {
       "ocr.rapid": "Reading image text on your CPU.",
       "http.check": "Checking an archived link.",
       "ollama.chat": "Running an archive model job.",
+      "ollama.decide": "Reading the chat around an unclear post.",
       "member.image": "Running an image job.",
       "member.upscale": "Running an upscale job.",
     };
@@ -156,7 +157,7 @@ const contributionKinds = {
   "archive.match": "Archive matching", "ocr.glm": "Image text", "ocr.rapid": "CPU image text",
   "http.check": "Link check", "discovery.text": "Archive reading", "ollama.chat": "Archive reading",
   "discovery.visual": "Visual reading", "grok.read": "Archive lead review", "review.long": "Archive review",
-  "review.deep": "Archive review", member: "Member job", "member.image": "Image job", "member.upscale": "Upscale job",
+  "review.deep": "Archive review", "review.context": "Chat reading", member: "Member job", "member.image": "Image job", "member.upscale": "Upscale job",
 };
 const contributionStates = {
   accepted: "Accepted", pending: "Pending review", returned: "Returned",
@@ -405,7 +406,7 @@ function renderRail() {
     const [load, used, total] = S.gpu_usage;
     html += `<p class="muted">System-wide GPU use · ${load}% · ${(used / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} GiB VRAM</p>`;
   }
-  const timingLabels = { "archive.match": "CPU archive matching", "ocr.rapid": "CPU image text", "http.check": "Link checks", "ollama.chat": "Archive model jobs", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
+  const timingLabels = { "archive.match": "CPU archive matching", "ocr.rapid": "CPU image text", "http.check": "Link checks", "ollama.chat": "Archive model jobs", "ollama.decide": "Chat reading", "member.image": "Image jobs", "member.upscale": "Upscale jobs" };
   const timings = Array.isArray(S.timings) ? S.timings : [];
   if (timings.length) {
     html += `<div class="runs"><h3>Observed job times</h3>

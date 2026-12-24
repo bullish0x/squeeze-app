@@ -33,7 +33,9 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "window")]
 mod gui;
+mod decide;
 mod lane;
+mod pair;
 mod runner;
 mod update;
 mod rapid_ocr;
@@ -448,6 +450,9 @@ pub(crate) fn ollama_url() -> String {
     host.replace("0.0.0.0", "127.0.0.1").trim_end_matches('/').to_string()
 }
 
+/// Where jobs run: the app's own copy of Ollama while it does two at once, else the usual one.
+pub(crate) fn work_url() -> String { pair::url().unwrap_or_else(ollama_url) }
+
 pub(crate) fn agent(timeout: u64) -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(timeout)).try_proxy_from_env(false)
         .user_agent(concat!("TheSqueeze/", env!("CARGO_PKG_VERSION"))).build()
@@ -561,7 +566,9 @@ fn fetch_tier(hub: &Hub) -> Option<u64> {
 fn sync_archive_models(config: &Config, tier: u64, pull: bool) -> Result<Vec<Value>, String> {
     let base = config.hub.trim_end_matches('/');
     let needs = fetch_needs(base).ok_or("Could not reach the Squeeze to check which models are needed.")?;
-    let usable = usable_for_tier(&needs, tier);
+    let mut usable = usable_for_tier(&needs, tier);
+    let decide = usable_for_tier(&json!({"models": needs["decide"]}), tier);
+    if !decide.is_empty() && decide::supported() { usable.extend(decide); }
     if usable.is_empty() { return Ok(Vec::new()); }
     let mut local = local_models()?;
     let missing = missing_for_tier(&local, &usable);
@@ -777,7 +784,7 @@ fn run_job(hub: &Hub, job: &Value, installed: &[Value]) -> Result<Value, String>
                     }
                 }
             }
-            let response: Value = agent(900).post(&format!("{}/api/chat", ollama_url())).send_json(request)
+            let response: Value = agent(900).post(&format!("{}/api/chat", work_url())).send_json(request)
                 .map_err(|e| match e {
                     ureq::Error::Status(code, _) => format!("ollama answered {code}"),
                     ureq::Error::Transport(_) => "ollama unreachable".into(),
@@ -792,6 +799,7 @@ fn run_job(hub: &Hub, job: &Value, installed: &[Value]) -> Result<Value, String>
                 "total_duration": response["total_duration"],
             }))
         }
+        Some(decide::KIND) => decide::run(job, installed),
         Some("http.check") => {
             let url = job["input"]["url"].as_str().ok_or("missing url")?;
             if !public_https(url) { return Err("refused: not a public https address".into()); }
@@ -1071,6 +1079,7 @@ fn lend(mut config: Config) -> ! {
     let mut hub_tier = None::<u64>;
     let mut tier_key = (hardware.vram_mb, hardware.backend, config.mode.clone());
     let mut fresh = true;
+    let mut pair_failed = false;
     // In a terminal, say once a day when a newer release is out.
     let mut update_at: Option<Instant> = None;
     let check_reviews = || {
@@ -1140,21 +1149,7 @@ fn lend(mut config: Config) -> ! {
             }
         }
         retain_past_hour(&mut recent, unix_now());
-        let local_pause = if config.paused {
-            Some("Paused on this computer. Run `squeeze resume` to continue.".to_string())
-        } else if !within_hours(&config.hours) {
-            Some(format!("Outside your squeeze hours ({}).", config.hours))
-        } else if (config.idle_only || (config.start_when_idle && waiting_for_idle_start))
-            && idle_seconds() < config.idle_minutes.max(1) as u64 * 60
-        {
-            Some("Waiting until this computer is idle.".to_string())
-        } else if config.pause_on_battery && on_battery() {
-            Some("Paused while this computer runs on battery.".to_string())
-        } else if config.pause_for_games && busy_full_screen() {
-            Some("Paused while a game or full-screen app is running.".to_string())
-        } else if config.max_jobs_per_hour > 0 && recent.len() as u32 >= config.max_jobs_per_hour {
-            Some("Reached your hourly limit.".to_string())
-        } else { None };
+        let local_pause = pause_reason(&config, recent.len(), waiting_for_idle_start);
         if local_pause.is_some() { ask_lane.lock().unwrap().on = false; }
         else { waiting_for_idle_start = false; }
         if catalog_at.elapsed() > Duration::from_secs(600) { catalog = runner::catalog(&hub); catalog_at = Instant::now(); }
@@ -1207,10 +1202,11 @@ fn lend(mut config: Config) -> ! {
         let hub_active = local_pause.is_none() && (archive_ready || cpu_archive_ready);
         let archive_models: Vec<String> = models.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect();
         let offered: Vec<Value> = models.iter().cloned().chain(member_models).collect();
-        let answer = match hub.post("/v1/jobs/next", json!({"models": offered, "paused": !hub_active,
-                                                           "archive_ready": archive_ready, "accepts": accepts,
-                                                           "archive": config.squeeze_archive, "hardware": hardware,
-                                                           "mode": config.mode, "work_notifications": config.work_notifications, "runners": cpu_runners}), 30) {
+        let mut poll = json!({"models": offered, "paused": !hub_active, "archive_ready": archive_ready, "accepts": accepts,
+                              "archive": config.squeeze_archive, "hardware": hardware, "mode": config.mode,
+                              "work_notifications": config.work_notifications, "runners": cpu_runners});
+        if !pair_failed && !light_only && pair::possible(&config) { poll["parallel"] = json!(2); }
+        let answer = match hub.post("/v1/jobs/next", poll.clone(), 30) {
             Ok(v) => v,
             Err(e) => {
                 if let ureq::Error::Status(401, _) = e {
@@ -1223,6 +1219,9 @@ fn lend(mut config: Config) -> ! {
             }
         };
         if let Some(t) = answer["me"]["tier"].as_u64() { hub_tier = Some(t); }
+        // Two at once only while the hub allows it. Otherwise the app's own copy of Ollama goes away.
+        let two = hub_active && poll["parallel"] == 2 && answer["parallel"] == 2;
+        if !two { pair::stop(); }
         {
             let mut l = ask_lane.lock().unwrap();
             l.ticket = answer["answer_lane"]["ticket"].as_str().map(String::from);
@@ -1296,7 +1295,6 @@ fn lend(mut config: Config) -> ! {
             } else { wait(seconds); }
             continue;
         }
-        let id = job["id"].as_str().unwrap_or_default().to_string();
         if engine() { println!("@job-kind {}", job["kind"].as_str().unwrap_or_default()); }
         let model = job["model"].as_str().filter(|m| !m.is_empty()).unwrap_or("the processor").to_string();
         // Member work shows only its kind: never the prompt, the model or the picture.
@@ -1318,90 +1316,194 @@ fn lend(mut config: Config) -> ! {
             set_title("The Squeeze · squeezing");
             live(&format!("  Squeezing a job with {model} · started {}", clock()));
         }
-            // Heartbeats keep the lease while a long job runs.
-        let done = Arc::new(AtomicBool::new(false));
-        let beat = {
-            let (done, url, token, id) = (done.clone(), hub.url.clone(), hub.token.clone(), id.clone());
-            let lease = job["lease_id"].as_str().map(str::to_owned);
-            let every = (job["lease_seconds"].as_u64().unwrap_or(900) / 3).max(30);
-            thread::spawn(move || {
-                let hub = Hub { url, token };
-                let mut last = Instant::now();
-                while !done.load(Ordering::Relaxed) {
-                    thread::sleep(Duration::from_secs(1));
-                    if !done.load(Ordering::Relaxed) && last.elapsed().as_secs() >= every {
-                        let _ = hub.post_leased(&format!("/v1/jobs/{id}/heartbeat"), &json!({}), 30, lease.as_deref());
-                        last = Instant::now();
-                    }
-                }
-            })
-        };
-        let started = Instant::now();
+        let taken = answer["job"].clone();
         ask_lane.lock().unwrap().busy = true;
-        let outcome = if job["kind"] == rapid_ocr::KIND {
+        // Yes/no questions are short, so they too run in a row while their model is loaded.
+        if two && (taken["kind"] == "ollama.chat" || taken["kind"] == decide::KIND) {
+            if pair::start(&config, &ollama_url(), &models) {
+                let before = json!(config);
+                two_at_once(&hub, taken, &poll, &models, |finished| {
+                    settle(finished, &mut recent, &recent_path, &mut session_done, &mut last_reason, &review_pending, &last_review_check);
+                    let now = load_config().unwrap_or_else(|| config.clone());
+                    json!(now) == before && pause_reason(&now, recent.len(), false).is_none()
+                });
+                if !pair::fits() { pair::stop(); pair_failed = true; }
+                ask_lane.lock().unwrap().busy = false;
+                continue;
+            }
+            pair_failed = true;
+        }
+        let finished = work_one(&hub, job, 1, || if job["kind"] == rapid_ocr::KIND {
             rapid_helper.ok_or_else(|| "CPU image text is off on this computer".into())
                 .and_then(|helper| helper.process(job, &hub))
         } else if job["kind"] == "archive.match" && !match_enabled {
             Err("Archive matching is off on this computer".into())
         } else if member_kind.is_some() {
-            runner::run_job(&hub, job, &catalog, &hardware.backend, &ollama_url(), &archive_models)
-        } else { run_job(&hub, job, &models) };
+            runner::run_job(&hub, job, &catalog, &hardware.backend, &work_url(), &archive_models)
+        } else { run_job(&hub, job, &models) });
         ask_lane.lock().unwrap().busy = false;
-        let seconds = started.elapsed().as_secs_f64();
-        let succeeded = outcome.is_ok();
-        let body = match outcome {
-            Ok(output) => json!({"output": output, "seconds": seconds}),
-            Err(error) => json!({"error": error, "seconds": seconds}),
-        };
-        let path = format!("/v1/jobs/{id}/result");
-        let lease = job["lease_id"].as_str();
-        let mut receipt = hub.post_leased(&path, &body, 20, lease);
-        // A legacy hub does not provide an idempotency key for ambiguous writes.
-        if lease.is_some() {
-            for delay in [1, 3, 7] {
-                if !receipt.as_ref().is_err_and(retry_result) { break; }
-                announce_to(&mut last_reason, "Connection interrupted. Retrying the result.");
-                wait(delay);
-                receipt = hub.post_leased(&path, &body, 20, lease);
-            }
-        }
-        done.store(true, Ordering::Relaxed);
-        let _ = beat.join();
-        match receipt {
-            Ok(v) if succeeded && v["ok"] == true && v["completed"] != false => {
-                recent.push(unix_now());
-                let temp = recent_path.with_extension("tmp");
-                let bytes = serde_json::to_vec(&recent).expect("timestamps serialize");
-                if let Err(e) = std::fs::write(&temp, bytes)
-                    .and_then(|()| std::fs::rename(temp, &recent_path))
-                {
-                    eprintln!("Could not save the hourly completion count: {e}");
-                }
-                session_done += 1;
-                if engine() {
-                    // Only a job kind and its elapsed time cross the engine-to-window pipe.
-                    let kind = job["kind"].as_str().unwrap_or_default();
-                    if matches!(kind, "ocr.rapid" | "archive.match" | "http.check" | "ollama.chat" | "member.image" | "member.upscale") {
-                        println!("@timing {kind} {}", (seconds * 1000.0).round() as u64);
-                    }
-                }
-                let feedback = JobReceipt::from_hub(seconds, &v);
-                if feedback.pending && !review_pending.replace(true) { last_review_check.set(Instant::now()); }
-                if engine() {
-                    println!("@receipt {}", json!({"receipt": feedback, "me": v["me"]}));
-                } else {
-                    println!("{} · {session_done} jobs this session", feedback.status());
-                    show(&v["me"]);
+        settle(finished, &mut recent, &recent_path, &mut session_done, &mut last_reason, &review_pending, &last_review_check);
+    }
+}
+
+struct Finished { kind: String, seconds: f64, succeeded: bool, receipt: Result<Value, ureq::Error> }
+
+/// Runs one leased job, keeps the lease alive meanwhile, and hands in the result.
+/// `sharing` is how many jobs the computer runs at that moment, so two at once don't count the same minute twice.
+fn work_one(hub: &Hub, job: &Value, sharing: usize, run: impl FnOnce() -> Result<Value, String>) -> Finished {
+    let id = job["id"].as_str().unwrap_or_default();
+    // Heartbeats keep the lease while a long job runs.
+    let done = Arc::new(AtomicBool::new(false));
+    {
+        let (done, url, token, id) = (done.clone(), hub.url.clone(), hub.token.clone(), id.to_string());
+        let lease = job["lease_id"].as_str().map(str::to_owned);
+        let every = (job["lease_seconds"].as_u64().unwrap_or(900) / 3).max(30);
+        thread::spawn(move || {
+            let hub = Hub { url, token };
+            let mut last = Instant::now();
+            while !done.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_secs(1));
+                if !done.load(Ordering::Relaxed) && last.elapsed().as_secs() >= every {
+                    let _ = hub.post_leased(&format!("/v1/jobs/{id}/heartbeat"), &json!({}), 30, lease.as_deref());
+                    last = Instant::now();
                 }
             }
-            Ok(v) if succeeded && v["ok"] == true => {
-                announce_to(&mut last_reason, "Job returned by the hub without credit.");
-                show(&v["me"]);
-            }
-            Ok(_) => announce_to(&mut last_reason, "Job did not complete successfully."),
-            Err(e) => announce_to(&mut last_reason, &format!("Could not hand in a job: {}.", hub_error(&e))),
+        });
+    }
+    let started = Instant::now();
+    let outcome = run();
+    let seconds = started.elapsed().as_secs_f64() / sharing.max(1) as f64;
+    let succeeded = outcome.is_ok();
+    let body = match outcome {
+        Ok(output) => json!({"output": output, "seconds": seconds}),
+        Err(error) => json!({"error": error, "seconds": seconds}),
+    };
+    let path = format!("/v1/jobs/{id}/result");
+    let lease = job["lease_id"].as_str();
+    let mut receipt = hub.post_leased(&path, &body, 20, lease);
+    // A legacy hub does not provide an idempotency key for ambiguous writes.
+    if lease.is_some() {
+        let mut said = String::new();
+        for delay in [1, 3, 7] {
+            if !receipt.as_ref().is_err_and(retry_result) { break; }
+            announce_to(&mut said, "Connection interrupted. Retrying the result.");
+            thread::sleep(Duration::from_secs(delay));
+            receipt = hub.post_leased(&path, &body, 20, lease);
         }
     }
+    // The heartbeat thread sees this within a second and ends. Waiting for it would slow every short job down.
+    done.store(true, Ordering::Relaxed);
+    Finished { kind: job["kind"].as_str().unwrap_or_default().to_string(), seconds, succeeded, receipt }
+}
+
+/// Shows and counts a finished job.
+fn settle(job: Finished, recent: &mut Vec<u64>, recent_path: &std::path::Path, session_done: &mut u32, last_reason: &mut String,
+          review_pending: &std::cell::Cell<bool>, last_review_check: &std::cell::Cell<Instant>) {
+    match job.receipt {
+        Ok(v) if job.succeeded && v["ok"] == true && v["completed"] != false => {
+            recent.push(unix_now());
+            let temp = recent_path.with_extension("tmp");
+            let bytes = serde_json::to_vec(recent).expect("timestamps serialize");
+            if let Err(e) = std::fs::write(&temp, bytes)
+                .and_then(|()| std::fs::rename(temp, recent_path))
+            {
+                eprintln!("Could not save the hourly completion count: {e}");
+            }
+            *session_done += 1;
+            if engine() {
+                // Only a job kind and its elapsed time cross the engine-to-window pipe.
+                let kind = job.kind.as_str();
+                if matches!(kind, "ocr.rapid" | "archive.match" | "http.check" | "ollama.chat" | "ollama.decide" | "member.image" | "member.upscale") {
+                    println!("@timing {kind} {}", (job.seconds * 1000.0).round() as u64);
+                }
+            }
+            let feedback = JobReceipt::from_hub(job.seconds, &v);
+            if feedback.pending && !review_pending.replace(true) { last_review_check.set(Instant::now()); }
+            if engine() {
+                println!("@receipt {}", json!({"receipt": feedback, "me": v["me"]}));
+            } else {
+                println!("{} · {session_done} jobs this session", feedback.status());
+                show(&v["me"]);
+            }
+        }
+        Ok(v) if job.succeeded && v["ok"] == true => {
+            announce_to(last_reason, "Job returned by the hub without credit.");
+            show(&v["me"]);
+        }
+        Ok(_) => announce_to(last_reason, "Job did not complete successfully."),
+        Err(e) => announce_to(last_reason, &format!("Could not hand in a job: {}.", hub_error(&e))),
+    }
+}
+
+/// How long two at once goes on before the main loop looks at everything again: other kinds of work, settings, models.
+const PAIR_ROUND: Duration = Duration::from_secs(300);
+
+/// Two workers share one loaded model. Each asks the hub only for jobs that use it (`beside`), so nothing is swapped.
+/// `settled` runs here, one finished job at a time, and says whether to go on. Returns when both workers are done.
+fn two_at_once(hub: &Hub, first: Value, poll: &Value, models: &[Value], mut settled: impl FnMut(Finished) -> bool) {
+    let name = first["model"].as_str().unwrap_or_default().to_string();
+    let Some(digest) = models.iter().find(|m| m["name"].as_str() == Some(&name)).and_then(|m| m["digest"].as_str()) else {
+        settled(work_one(hub, &first, 1, || run_job(hub, &first, models)));
+        return;
+    };
+    let mut ask = poll.clone();
+    ask["beside"] = json!(digest);
+    let started = Instant::now();
+    // `busy` counts workers that have a job or are fetching the next one. The round ends when nobody is.
+    let (first, ask, stop, busy) = (std::sync::Mutex::new(Some(first)), &ask, &AtomicBool::new(false), &std::sync::atomic::AtomicUsize::new(1));
+    thread::scope(|scope| {
+        let (sender, finished) = std::sync::mpsc::channel();
+        for _ in 0..2 {
+            let (sender, mut mine) = (sender.clone(), first.lock().unwrap().take());
+            let mut idle = mine.is_none();
+            scope.spawn(move || loop {
+                let job = match mine.take() {
+                    Some(job) => job,
+                    None if stop.load(Ordering::Relaxed) => return,
+                    None => match hub.post("/v1/jobs/next", ask.clone(), 30) {
+                        Ok(answer) if !answer["job"].is_null() => {
+                            if std::mem::take(&mut idle) { busy.fetch_add(1, Ordering::Relaxed); }
+                            answer["job"].clone()
+                        }
+                        // Nothing more for this model. Look again now and then while the other worker is busy.
+                        Ok(_) => {
+                            if !std::mem::replace(&mut idle, true) { busy.fetch_sub(1, Ordering::Relaxed); }
+                            for _ in 0..20 {
+                                if stop.load(Ordering::Relaxed) || busy.load(Ordering::Relaxed) == 0 { return; }
+                                thread::sleep(Duration::from_secs(1));
+                            }
+                            continue;
+                        }
+                        Err(_) => { stop.store(true, Ordering::Relaxed); return; }
+                    },
+                };
+                let result = work_one(hub, &job, busy.load(Ordering::Relaxed), || run_job(hub, &job, models));
+                if !result.succeeded || result.receipt.is_err() || started.elapsed() > PAIR_ROUND { stop.store(true, Ordering::Relaxed); }
+                if sender.send(result).is_err() { return; }
+            });
+        }
+        drop(sender);
+        for result in finished { if !settled(result) { stop.store(true, Ordering::Relaxed); } }
+    });
+}
+
+/// Why this computer should not squeeze right now, if there is a reason.
+fn pause_reason(config: &Config, past_hour: usize, waiting_for_idle_start: bool) -> Option<String> {
+    if config.paused {
+        Some("Paused on this computer. Run `squeeze resume` to continue.".to_string())
+    } else if !within_hours(&config.hours) {
+        Some(format!("Outside your squeeze hours ({}).", config.hours))
+    } else if (config.idle_only || (config.start_when_idle && waiting_for_idle_start))
+        && idle_seconds() < config.idle_minutes.max(1) as u64 * 60
+    {
+        Some("Waiting until this computer is idle.".to_string())
+    } else if config.pause_on_battery && on_battery() {
+        Some("Paused while this computer runs on battery.".to_string())
+    } else if config.pause_for_games && busy_full_screen() {
+        Some("Paused while a game or full-screen app is running.".to_string())
+    } else if config.max_jobs_per_hour > 0 && past_hour as u32 >= config.max_jobs_per_hour {
+        Some("Reached your hourly limit.".to_string())
+    } else { None }
 }
 
 // ------------------------------------------------------------------ getting Ollama and the models ready
