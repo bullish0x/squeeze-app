@@ -24,7 +24,8 @@ Please follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 Useful for checking a bug before you report it, or for reading how the app works. `dev/mock_hub.py` is a small
 stand-in hub (Python 3.9+, nothing to install). It hands out practice jobs: a link check to example.com and, if
-you have the test model, a short chat through your own Ollama. Point the app at it with its own settings folder,
+you have the test model, a short chat through your own Ollama. Add `--decide MODEL` for yes/no questions and
+`--parallel 2` for two jobs at once. Point the app at it with its own settings folder,
 so your real setup is never touched.
 
 ```sh

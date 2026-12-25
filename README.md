@@ -7,7 +7,7 @@
     <a href="https://github.com/bullish0x/squeeze-app/actions/workflows/ci.yml"><img src="https://github.com/bullish0x/squeeze-app/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/bullish0x/squeeze-app/releases"><img src="https://img.shields.io/github/v/release/bullish0x/squeeze-app?color=ff7d1c&label=release" alt="Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0 License" /></a>
-    <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-222226" alt="Windows | macOS | Linux" />
+    <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-222226" alt="Windows | macOS | Linux | Android" />
     <img src="https://img.shields.io/badge/built%20with-Rust-orange" alt="Built with Rust" />
   </p>
 
@@ -25,9 +25,9 @@
 
 ---
 
-The Squeeze is the Tang Gang's pool of spare GPUs and CPUs. Members run this app to share their computer's spare time with community projects, called **jugs**. The first jug is the [Tang Gang Life Archive](https://tanggang.life): reading archived posts and pictures, and checking that old links still work. Each finished job is an **orange**, and oranges count on the weekly leaderboard at [gpu.tanggang.life](https://gpu.tanggang.life).
+The Squeeze is the Tang Gang's pool of spare GPUs and CPUs. Members run this app to share their computer's spare time with community projects, called **jugs**. The first jug is the [Tang Gang Life Archive](https://tanggang.life): reading archived posts and pictures, spotting duplicate posts, and checking that old links still work. Each finished job is an **orange**, and oranges count on the weekly leaderboard at [gpu.tanggang.life](https://gpu.tanggang.life).
 
-This repository is the desktop &amp; CLI app only: one Rust binary, `squeeze`, with a lightweight web UI for its window. The hub it talks to runs separately on Cloudflare and isn't part of this repository.
+This repository holds the apps: one Rust binary, `squeeze`, for Windows, macOS and Linux with a lightweight web UI for its window, and the [Android app](android/README.md). The hub it talks to runs separately on Cloudflare and isn't part of this repository.
 
 ## Safety & Transparency
 
@@ -49,7 +49,7 @@ This repository is the desktop &amp; CLI app only: one Rust binary, `squeeze`, w
 | **Linux (x64 / arm64)** | `squeeze-linux-*` / `-cli` | Or run `curl -fsSL https://gpu.tanggang.life/install.sh \| sh` |
 | **Android 10+** | [squeeze-android.apk](https://gpu.tanggang.life/download/squeeze-android.apk) | [Phone setup and recovery](android/README.md) |
 
-The desktop app uses [Ollama](https://ollama.com) to run AI models and offers to install it if missing. Nothing runs until you press **Start squeezing**, and closing the window stops work immediately.
+The desktop app uses [Ollama](https://ollama.com) to run AI models and offers to install it if missing. Nothing runs until you press **Start juicing**, and closing the window stops work immediately.
 
 ## Move a juicer to a replacement computer
 
@@ -63,7 +63,7 @@ For a terminal, run `squeeze recovery-code --replace` privately. The code appear
 
 GitHub Actions builds desktop downloads via [release.yml](.github/workflows/release.yml). Android releases are signed separately. Find both on the [Releases](../../releases) page or [gpu.tanggang.life](https://gpu.tanggang.life).
 
-1. **Compare the SHA-256 checksum** against the published sums once the hub lists them next to the Terminal line:
+1. **Compare the SHA-256 checksum** with [gpu.tanggang.life/checksums.txt](https://gpu.tanggang.life/checksums.txt) or the `SHA256SUMS` file on the release:
    - **Windows (PowerShell):** `Get-FileHash .\squeeze-windows.exe -Algorithm SHA256`
    - **macOS / Linux curl install:** `shasum -a 256 ~/.squeeze/squeeze` (Linux: `sha256sum ~/.squeeze/squeeze`)
    - **Linux file download:** `sha256sum squeeze-linux-x64`
@@ -73,7 +73,7 @@ GitHub Actions builds desktop downloads via [release.yml](.github/workflows/rele
    gh attestation verify squeeze-windows.exe --repo bullish0x/squeeze-app
    ```
 
-   This proves the binary was built by this repository's release workflow from the exact tagged commit. The curl installer itself should refuse a download that does not match the published hash; that check lives on the hub.
+   This proves the binary was built by this repository's release workflow from the exact tagged commit. The curl installer reads `checksums.txt` and refuses a download that doesn't match.
 
 ## Build it yourself
 
@@ -95,7 +95,14 @@ squeeze setup --code SQZ-XXXX    # join this computer and get ready
 squeeze join --code SQZ-XXXX     # same as the window's Join: register, prepare, then wait
 squeeze run                      # squeeze until you stop it
 squeeze status | pause | resume
-squeeze add images | remove images
+squeeze history                  # your recent contributions; add --json for a script
+squeeze mode cpu                 # or gpu, or both
+squeeze archive-matching on      # spot duplicate posts on the CPU; off to stop
+squeeze add images | add upscaling
+squeeze remove images | remove upscaling
+squeeze recovery-code --replace  # print a new recovery code (see above)
+squeeze hardware                 # what the app detects on this computer
+squeeze help                     # every command
 ```
 
 ## Contributing
