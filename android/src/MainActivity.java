@@ -41,6 +41,22 @@ public final class MainActivity extends Activity {
     private boolean powered;
     private volatile int generation;
     private long end, nextAllowed, reviewUntil, rankingDue;
+    // A finished match the Hub hasn't confirmed yet. Kept until it is, or until its lease runs out.
+    private Finished unsent;
+    private int drops; // Connection failures in a row.
+    private boolean ended; // The Hub refused this key for good.
+    private String updateVersion = "";
+    private long updateChecked = -1;
+    private static final class Finished {
+        final String id, lease;
+        final JSONObject output;
+        final int seconds;
+        final long until;
+        boolean counted;
+        Finished(String id, String lease, JSONObject output, int seconds, long until) {
+            this.id = id; this.lease = lease; this.output = output; this.seconds = seconds; this.until = until;
+        }
+    }
     private boolean boardVisible, refreshAgain;
     private final Runnable review = () -> {
         if (foreground && joined && SystemClock.elapsedRealtime() < reviewUntil) refresh();
@@ -168,10 +184,35 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() { handleBack(); }
 
+    private void checkRelease() {
+        long now = SystemClock.elapsedRealtime();
+        if (destroyed || !foreground || (updateChecked >= 0 && now - updateChecked < 86_400_000L)) return;
+        updateChecked = now;
+        new Thread(() -> {
+            try {
+                String latest = hub.latestVersion();
+                if (!isNewer(latest, Build.VERSION)) return;
+                main.post(() -> { if (!destroyed) { updateVersion = latest; render(); } });
+            } catch (Exception offline) { main.post(() -> updateChecked = -1); /* Asked again the next time the app opens. */ }
+        }, "SqueezeUpdate").start();
+    }
+
+    static boolean isNewer(String latest, String current) {
+        String pattern = "[0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}";
+        if (!latest.matches(pattern) || !current.matches(pattern)) return false;
+        String[] a = latest.split("[.]"), b = current.split("[.]");
+        for (int i = 0; i < 3; i++) {
+            int diff = Integer.parseInt(a[i]) - Integer.parseInt(b[i]);
+            if (diff != 0) return diff > 0;
+        }
+        return false;
+    }
+
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
         web.onResume();
+        main.postDelayed(this::checkRelease, 3000);
         if (background && !SessionService.available(this)) {
             stop("Stopped because notifications are disabled.");
             setBackground(false);
@@ -272,7 +313,7 @@ public final class MainActivity extends Activity {
     }
 
     private void start() {
-        if (!foreground || !joined || running || busy || hub.pendingRestore()) return;
+        if (!foreground || !joined || running || busy || ended || hub.pendingRestore()) return;
         if (unsafe() != null) { render(); return; }
         if (nextAllowed > SystemClock.elapsedRealtime()) { say("The Hub requested a short break. Try again later."); return; }
         generation++;
@@ -284,12 +325,34 @@ public final class MainActivity extends Activity {
             return;
         }
         submitted = 0;
+        drops = 0;
         route = "";
         if (!background) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         status = "Looking for an archive match…";
         render();
         tick.run();
         poll(generation);
+    }
+
+    /** Stopping with a finished match in hand: send it once more, then hand the lease back. */
+    private void handIn(Finished work) {
+        io.execute(() -> {
+            try {
+                JSONObject result = hub.result(work.id, work.lease, work.output, work.seconds);
+                if (result.optBoolean("ok") && result.optBoolean("completed")) {
+                    main.post(() -> {
+                        if (destroyed || !joined) return;
+                        if (!running && !work.counted) submitted++;
+                        work.counted = true;
+                        reviewUntil = SystemClock.elapsedRealtime() + REVIEW_WINDOW_MS;
+                        render();
+                        refresh();
+                    });
+                    return;
+                }
+            } catch (Exception ignored) { /* Fall through and give the job back. */ }
+            try { hub.leave(work.lease); } catch (Exception ignored) { /* Short leases expire server-side. */ }
+        });
     }
 
     private void leave(String held) {
@@ -306,7 +369,9 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(tick);
         engine.stop();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        leave(lease);
+        if (unsent != null && SystemClock.elapsedRealtime() < unsent.until) handIn(unsent);
+        else leave(lease);
+        unsent = null;
         lease = null;
         status = why;
         if (!destroyed) render();
@@ -323,6 +388,7 @@ public final class MainActivity extends Activity {
                 JSONObject response = hub.next();
                 main.post(() -> {
                     connected = true;
+                    drops = 0;
                     JSONObject job = response.optJSONObject("job");
                     if (!current(gen)) {
                         if (job != null) leave(job.optString("lease_id", null));
@@ -333,7 +399,7 @@ public final class MainActivity extends Activity {
                         String reason = response.optString("reason");
                         if (reason.equals("waiting for approval")) { stop("Waiting for Hub approval."); return; }
                         if (reason.contains("isn't open")) { stop("Matching is closed at the Hub."); return; }
-                        say(reason.equals("already busy") ? "A previous job is still active." : "Standing by for matching work.");
+                        say(reason.equals("already busy") ? "A previous job is still active." : "Standing by. No posts to compare right now.");
                         refresh();
                         later(gen, Math.max(10, response.optInt("retry_after", 30)));
                         return;
@@ -347,9 +413,10 @@ public final class MainActivity extends Activity {
                         stop("Unexpected job returned to the Hub.");
                         return;
                     }
-                    say("Matching archive fingerprints…");
+                    say("Comparing public posts to spot duplicates…");
                     long then = SystemClock.elapsedRealtime();
                     String held = lease;
+                    long until = then + Math.max(10, Math.min(3600, job.optInt("lease_seconds", 60))) * 1000L;
                     Runnable timeout = () -> { if (current(gen)) stop("Matching timed out. Try again."); };
                     main.postDelayed(timeout, 15000);
                     engine.match(input, mode, (output, used, error) -> {
@@ -358,19 +425,21 @@ public final class MainActivity extends Activity {
                         if (output == null || error != null) { stop("Unable to verify this packet. Job returned."); return; }
                         route = used;
                         render();
-                        submit(gen, id, held, output, (int)((SystemClock.elapsedRealtime() - then) / 1000));
+                        unsent = new Finished(id, held, output, (int)((SystemClock.elapsedRealtime() - then) / 1000), until);
+                        submit(gen, unsent);
                     });
                 });
             } catch (Exception e) { main.post(() -> failed(gen, e)); }
         });
     }
 
-    private void submit(int gen, String id, String held, JSONObject output, int seconds) {
+    private void submit(int gen, Finished work) {
         io.execute(() -> {
             try {
                 if (!running || gen != generation) return;
-                JSONObject result = hub.result(id, held, output, seconds);
+                JSONObject result = hub.result(work.id, work.lease, work.output, work.seconds);
                 main.post(() -> {
+                    if (unsent == work) unsent = null;
                     if (destroyed || !joined) return;
                     if (!result.optBoolean("ok") || !result.optBoolean("completed")) {
                         if (current(gen)) stop("Hub did not confirm receipt.");
@@ -378,8 +447,11 @@ public final class MainActivity extends Activity {
                     }
                     // A receipt can race Stop. It still belongs to this account.
                     reviewUntil = SystemClock.elapsedRealtime() + REVIEW_WINDOW_MS;
-                    if (gen == generation || (!running && gen + 1 == generation)) submitted++;
+                    if (!work.counted && (gen == generation || (!running && gen + 1 == generation))) submitted++;
+                    work.counted = true;
                     if (current(gen)) {
+                        connected = true;
+                        drops = 0;
                         lease = null;
                         say(result.optBoolean("pending") ? "Submitted for archive review." : "Submission confirmed.");
                         later(gen, 4);
@@ -409,11 +481,27 @@ public final class MainActivity extends Activity {
                 later(gen, Math.max(1, err.retryAfter));
                 return;
             }
-            if (err.status == 409) { stop("Lease ended. Refresh to check your credit."); return; }
+            if (err.status == 409) { unsent = null; stop("Lease ended. Refresh to check your credit."); return; }
+            if (err.status == 401) { ended = true; unsent = null; stop(err.getMessage()); return; }
         }
-        stop(e instanceof Hub.ApiError && ((Hub.ApiError)e).status == 401 ?
-            "The Hub couldn’t verify your key. Keep this juicer and try Refresh again." :
-            "Connection interrupted. Check the Hub and refresh.");
+        // A dropped connection or a Hub hiccup doesn't end the session. Finished work is kept and sent again.
+        if (!(e instanceof Hub.ApiError) ? e instanceof java.io.IOException : ((Hub.ApiError)e).status >= 500) {
+            connected = false;
+            int wait = Math.min(30, 3 << Math.min(drops++, 4));
+            Finished work = unsent;
+            if (work != null && SystemClock.elapsedRealtime() + wait * 1000L < work.until) {
+                say("Connection lost. Your finished match is kept and will be sent again.");
+                main.postDelayed(() -> { if (current(gen) && unsent == work) submit(gen, work); }, wait * 1000L);
+                return;
+            }
+            unsent = null;
+            lease = null; // Too late to send. The Hub has already given the job to someone else.
+            waiting = true;
+            say("Connection lost. Trying again.");
+            later(gen, wait);
+            return;
+        }
+        stop("Connection interrupted. Check the Hub and refresh.");
     }
 
     private void checkHub() {
@@ -450,6 +538,7 @@ public final class MainActivity extends Activity {
         if (destroyed || !joined) return;
         long previous = me == null ? -1 : me.optLong("points", -1);
         me = profile;
+        ended = false;
         connected = true;
         JSONObject quality = me.optJSONObject("quality");
         if (quality != null && quality.optInt("pending", -1) == 0) reviewUntil = 0;
@@ -479,6 +568,7 @@ public final class MainActivity extends Activity {
                     nextAllowed = SystemClock.elapsedRealtime() + ((Hub.ApiError)e).retryAfter * 1000L;
                     if (!destroyed && joined) {
                         connected = e instanceof Hub.ApiError;
+                        if (e instanceof Hub.ApiError && ((Hub.ApiError)e).status == 401 && !hub.pendingRestore()) ended = true;
                         say(hub.pendingRestore() ? "Restore not confirmed. Refresh or retry with the same code."
                             : e instanceof Hub.ApiError ? e.getMessage() : "Couldn’t refresh. Showing the last available figures.");
                     } });
@@ -574,6 +664,7 @@ public final class MainActivity extends Activity {
                     if (destroyed) return;
                     busy = false;
                     joined = hub.joined();
+                    ended = false;
                     matchingOpen = null;
                     connected = joined;
                     boardRequested = false;
@@ -683,6 +774,12 @@ public final class MainActivity extends Activity {
             case "name":
                 if (joined && raw instanceof String) account(cmd,value);
                 break;
+            case "update":
+                if (!Build.TEST && !updateVersion.isEmpty()) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Build.BASE + "/#join"))); }
+                    catch (ActivityNotFoundException e) { say("Visit gpu.tanggang.life in your browser to update."); }
+                }
+                break;
             case "getCode":
                 if (!joined && !Build.TEST) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Build.BASE + "/#join"))); }
@@ -691,6 +788,12 @@ public final class MainActivity extends Activity {
                 break;
             case "forget":
                 if (!joined || running || busy) break;
+                if (ended) {
+                    new AlertDialog.Builder(this).setTitle("Join again?")
+                        .setMessage("The Hub no longer accepts this phone's key, so removing it loses nothing. Next, enter a new join code, or restore with a recovery code to keep your points.")
+                        .setNegativeButton("Not now",null).setPositiveButton("Join again",(d,i)->account("forget","")).show();
+                    break;
+                }
                 new AlertDialog.Builder(this).setTitle("Lose access to this juicer?")
                     .setMessage("Save a recovery code before removing this key. Without it you may permanently lose access. A new join code starts at zero.")
                     .setNegativeButton("Keep juicer",null).setPositiveButton("Remove key",(d,i)->account("forget","")).show();
@@ -741,6 +844,7 @@ public final class MainActivity extends Activity {
         try {
             String reason = unsafe();
             JSONObject state = new JSONObject()
+                .put("version",Build.VERSION).put("updateVersion",updateVersion).put("ended",ended)
                 .put("connected",connected).put("online",connected).put("checking",checking)
                 .put("matchingOpen",matchingOpen == null ? JSONObject.NULL : matchingOpen)
                 .put("fetching",fetching)

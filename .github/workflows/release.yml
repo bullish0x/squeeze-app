@@ -1,6 +1,6 @@
 # Pushing a tag like v0.4.0 builds desktop downloads on GitHub's machines, writes SHA256SUMS,
-# records signed build provenance, and opens a DRAFT release. Nothing is published until a
-# maintainer reviews the draft and presses Publish.
+# records signed build provenance, and opens a DRAFT release. The draft is not complete: a maintainer signs
+# Android at the same tag and adds it (android/README.md). publish.yml then checks every platform and publishes.
 name: Release
 
 on:
@@ -65,8 +65,23 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "linux-${{ matrix.arch }}", path: dist/, if-no-files-found: error }
 
+  # Android is signed by hand with the project's key, which never goes to GitHub. This proves the tagged code
+  # builds and its screen works, and leaves the signed file as the one thing to add to the draft.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Android builds and its screen works
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36.1" "build-tools;36.0.0" > /dev/null
+          python3 -m pip install -q playwright==1.56.0 && python3 -m playwright install --with-deps chromium > /dev/null
+          JAVA_HOME="$JAVA_HOME_21_X64" python3 android/build.py
+          python3 android/check_ui.py
+
   release:
-    needs: [windows, mac, linux]
+    needs: [windows, mac, linux, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write          # create the draft release
@@ -113,3 +128,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "The Squeeze $GITHUB_REF_NAME" \
             --notes-file notes.md
+          echo "::warning::Still missing: squeeze-android.apk, built and signed at $GITHUB_REF_NAME. The Publish workflow refuses the release without it."

@@ -20,8 +20,9 @@ and to the member's own Ollama. The hub lives in a separate private repository.
 | `src/runner.rs` | Optional picture and upscale runners, SHA-256 pinned |
 | `ui/` | Window page (`index.html`, `app.js`, `app.css`); `mock.js` lets you open it in a browser |
 | `dev/mock_hub.py` | Stand-in hub for local testing |
-| `packaging/` | Release build scripts (Mac universal app, Linux) |
-| `.github/workflows/` | `ci.yml` (PRs and main), `release.yml` (only on `v*` tags) |
+| `android/` | The Android app, built and signed separately (see its README) |
+| `packaging/` | Release build scripts (Mac universal app, Linux) and `check_release.py`, which refuses an incomplete release |
+| `.github/workflows/` | `ci.yml` (PRs and main), `release.yml` (only on `v*` tags, makes the draft), `publish.yml` (checks every platform, then publishes) |
 
 ## Build and check
 
@@ -38,6 +39,8 @@ cargo build --locked --no-default-features           # terminal-only build
 
 - `ON-YOUR-MACHINE.md` must stay true. Any new connection, file, program or default is documented there in the
   same commit.
+- Every release carries every platform at that version, Android included, even when its code hasn't changed. Publish
+  only through the Publish workflow.
 - No incoming connections, no running downloaded code except pinned, hash-checked runners. Job inputs and outputs
   stay in memory.
 - Don't open the app as a test and leave it running; close it when you're done. It must not start squeezing on

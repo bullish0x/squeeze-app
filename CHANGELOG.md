@@ -19,7 +19,9 @@ The release workflow copies the `## X.Y.Z` section below into that release's not
 - "Archive fingerprints" is now called what it is: spotting duplicate posts. It is optional, uses the processor and downloads nothing.
 - The main card no longer covers the one below it in a small window.
 - The disk space check looks at the folder your Ollama really uses, and the app checks your hardware less often.
-- The Android app has not changed. This release carries the same file as 0.9.1.
+- Android: a dropped connection no longer ends your session or loses finished work. The app keeps the result and sends it again.
+- Android: stopping hands in a finished job first. If your key stops working, the app says so and has a Join again button.
+- Android: the app shows its version, tells you when a newer one is out, and says "spotting duplicate posts" like the desktop app. It no longer sends your phone's model with each request.
 
 ## 0.9.2
 

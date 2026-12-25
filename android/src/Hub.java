@@ -30,7 +30,7 @@ public final class Hub {
     public static final class ApiError extends IOException {
         public final int status, retryAfter;
         ApiError(int status, int retryAfter) {
-            super(status == 401 ? "The Hub couldn’t verify your key. We kept it. Try Refresh again." :
+            super(status == 401 ? "This key no longer works. Join again with a new code, or restore a recovery code." :
                   status == 403 ? "Join code rejected or matching is closed." :
                   status == 409 ? "The lease or request is no longer valid." :
                   status == 429 ? "Too many requests. Wait before trying again." :
@@ -87,6 +87,11 @@ public final class Hub {
     private static String id(String value) throws IOException {
         if (value == null || !value.matches("[a-zA-Z0-9_-]{1,100}")) throw new IOException("Invalid identifier");
         return value;
+    }
+
+    /** The newest published version, from the Hub's public endpoint. Sends no key. */
+    public String latestVersion() throws Exception {
+        return request("/v1/app", null, null, false).getString("version");
     }
 
     public boolean pendingRestore() { return prefs.getBoolean("restoring", false); }
@@ -194,6 +199,8 @@ public final class Hub {
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             c.setRequestProperty("Accept","application/json");
+            // The version only, as the desktop app sends it.
+            c.setRequestProperty("User-Agent","TheSqueeze/" + Build.VERSION + " (Android)");
             if (auth) c.setRequestProperty("Authorization","Bearer " + token());
             if (lease != null) c.setRequestProperty("X-Lease-Id", lease);
             if (payload != null) {

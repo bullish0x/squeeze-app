@@ -1,0 +1,54 @@
+# The only way a release goes public. Run it by hand (Actions > Publish > Run workflow) once the signed Android
+# file and the final SHA256SUMS are in the draft. It refuses a release with a missing platform or an older file.
+# Publishing by hand on the Releases page runs the same check afterwards, and a failure means: fix it now.
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, such as 0.9.3"
+        required: true
+      check_only:
+        description: "Only check, don't publish"
+        type: boolean
+        default: true
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write          # read the draft and publish it
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG_INPUT: ${{ inputs.version || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Version
+        run: |
+          version="${TAG_INPUT#v}"
+          case "$version" in (*[!0-9.]*|"") echo "::error::Not a version: $TAG_INPUT"; exit 1;; esac
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir dist
+      - name: Every platform, this version, the right signature, the same files on the website
+        run: python3 packaging/check_release.py dist "$VERSION" --site
+      - name: Desktop files were built on GitHub
+        run: |
+          for f in dist/squeeze-windows.exe dist/squeeze-mac dist/squeeze-mac.zip dist/squeeze-linux-*; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" > /dev/null
+            echo "$f"
+          done
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch' && !inputs.check_only
+        run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest --verify-tag

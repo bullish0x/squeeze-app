@@ -5,11 +5,15 @@ For Android 10 and newer. Open [the signed APK](https://gpu.tanggang.life/downlo
 ## Try it
 
 1. If moving devices, use Restore first. New users can open **The Squeeze** and get a fresh one-time code from the Hub. Joining creates a separate phone identity. A code already used on a computer cannot be reused.
-2. Choose **Auto**, **CPU** or **GPU** and start a session. The phone compares sets of numbers from public Archive excerpts. No transcript or image is needed. Auto uses the native CPU because it was faster for typical packets on the Pixel 6a. GPU requests WebGPU and falls back to CPU if unavailable.
-3. Sessions last up to five minutes. By default, switching apps or locking the phone stops work. To continue with the screen off, enable **Background sessions** in Settings and allow notifications. Start each session yourself. The notification shows a countdown and a **Stop** action. Battery Saver, an unplugged battery at or below 20%, a battery temperature at or above 38 °C or Android's moderate thermal status and above all stop work.
+2. Choose **Auto**, **CPU** or **GPU** and start a session. The phone spots duplicate public posts by comparing sets of numbers that stand for their words. It never gets the posts themselves. Auto uses the native CPU because it was faster for typical packets on the Pixel 6a. GPU requests WebGPU and falls back to CPU if unavailable.
+3. Sessions last up to five minutes. If the connection drops, the session goes on and a finished job is kept and sent again until its lease runs out. By default, switching apps or locking the phone stops work. To continue with the screen off, enable **Background sessions** in Settings and allow notifications. Start each session yourself. The notification shows a countdown and a **Stop** action. Battery Saver, an unplugged battery at or below 20%, a battery temperature at or above 38 °C or Android's moderate thermal status and above all stop work.
 4. A submitted job is pending until Archive review. Both engines use the same matching lane and CPU leaderboard. A valid result can contain zero matches. The board may take another 30 seconds to show a credit.
 
 Both the signed APK and private HTTPS build use the **live** Hub. Private testers should generate a recovery code in the updated private app before switching to the separately signed public app. Use the isolated test build for development and score testing.
+
+## Updates
+
+When it opens, and at most once a day while it stays open, the app asks the Hub's public address `/v1/app` for the newest version. If there is one, a button opens gpu.tanggang.life. The app never downloads or installs an update itself. Requests carry the app's version and no phone model. The version is at the bottom of the screen.
 
 ## Move a juicer
 
@@ -34,7 +38,13 @@ The APK is signed locally with the Android debug key. Keep that key outside the 
 
 The public package is `life.tanggang.squeeze`. Its signing certificate SHA-256 fingerprint is `7AEAA41355B6D811A95DA8056F7EA85C61D8DE798B0CA9E53CD3D27971106753`. Verify with `apksigner verify --print-certs squeeze-android.apk`.
 
-From the release commit, supply the local release keystore path and password through `SQUEEZE_SIGN_STORE` and `SQUEEZE_SIGN_PASS`. Run `python android/build.py --release`, clear the credentials and run `python android/check_ui.py --release`. Attach `target/squeeze-android.apk` to the matching draft release, include its digest in `SHA256SUMS` and verify the downloaded copy before publishing. Never upload the keystore.
+Every release needs its own Android file, even when no Android code changed: phones and people both go by the version number.
+
+1. At the release tag, run `python android/build.py --release`. It asks for the key file and its password, which stays hidden. `SQUEEZE_SIGN_STORE` and `SQUEEZE_SIGN_PASS` can supply them instead. Never upload the key.
+2. Run `python android/check_ui.py --release`.
+3. Add `target/squeeze-android.apk` to the draft release and put its digest in `SHA256SUMS`.
+4. Put the same files on the website.
+5. Run the **Publish** workflow. It refuses a release with a platform missing, an older version, a different signer, wrong checksums, or a website that serves other files.
 
 ## Isolated device testing
 
