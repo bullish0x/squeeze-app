@@ -17,7 +17,8 @@ network can connect to it.
 | `api.github.com` | About once a day while the window is open or the terminal is squeezing | Reads the newest release of this app (`bullish0x/squeeze-app`), the official source of every version. If GitHub can't be reached it asks the hub's `/v1/app` instead. When a newer version exists, the window shows a banner and the terminal prints a line, both pointing at that GitHub release. Nothing is downloaded or installed for you |
 | Ollama on this computer (`127.0.0.1:11434`, or the address in Settings or `OLLAMA_HOST`) | While squeezing | Lists and downloads the models, and runs the AI jobs when the app's own copy can't |
 | A second Ollama of the app's own (`127.0.0.1`, on a free port) | While squeezing, unless you typed an Ollama address in Settings or told the app not to start Ollama | Runs the AI jobs without keeping old prompts in memory, and two side by side when the hub allows it. It only listens on this computer |
-| `ollama.com` | Only if Ollama is missing and you agree to install it | Downloads Ollama's official installer |
+| `ollama.com` | Only if Ollama is missing and you agree to install it | Downloads Ollama's official installer (Windows and macOS). On Linux, Ollama's own script downloads its files |
+| `api.github.com` and `github.com/ollama/ollama` | Linux only, if Ollama is missing and you agree to install it | Finds Ollama's newest release and downloads its `install.sh` and `sha256sum.txt` |
 | `github.com` and `huggingface.co` | Only if you switch on Pictures or Upscaling | Downloads the pinned image programs and models |
 | Public `https://` websites | Link-check jobs (any computer, including CPU-only) | One `HEAD` request to see whether an archived link still works |
 
@@ -33,9 +34,11 @@ Spotting duplicate posts compares sets of random numbers in memory. Each number 
 - `POST /v1/register` once, when you join with a code
 - `GET /v1/me`, `POST /v1/me/name` for your stats and your optional leaderboard name. The app checks updated review totals while a submitted job is pending
 - `GET /v1/needs` for the models your tier uses. The app asks your Ollama for its version when the list has a yes/no model, which needs Ollama 0.40.9 or later
-- `POST /v1/jobs/next`, then `GET /v1/jobs/{id}/input`, `GET /v1/media/{id}`, `POST /v1/jobs/{id}/heartbeat` and `POST /v1/jobs/{id}/result` to do a job
+- `POST /v1/jobs/next`, then `GET /v1/jobs/{id}/input`, `GET /v1/media/{id}`, `POST /v1/jobs/{id}/heartbeat` and `POST /v1/jobs/{id}/result` to do a job. A finished picture goes back with `PUT /v1/jobs/{id}/file`
 - `GET /v1/runner/catalog` for the list of pinned picture models
-- One WebSocket, `wss://â€¦/v1/lane`, for "Ask the archive" questions while you squeeze
+- `POST /v1/recovery/issue` when you create a recovery code, and `POST /v1/recovery/restore` when you use one on a new computer
+- `GET /v1/app` for the newest version, only when GitHub can't be reached
+- One WebSocket, `wss://…/v1/lane`, for "Ask the archive" questions while you squeeze
 
 What it sends about your computer: the graphics card's name, memory and type (CUDA, ROCm, Metal, Vulkan or
 none), the processor's thread count, the amount of memory, the operating system, and the names of the Ollama
@@ -70,17 +73,18 @@ carrier-grade NAT addresses (100.64.0.0/10). It doesn't follow redirects and sen
 | Downloads for Pictures and Upscaling | `%LOCALAPPDATA%\TangGangSqueeze` | `~/Library/Application Support/TangGangSqueeze/work` | `~/.local/share/TangGangSqueeze` |
 
 - **Settings folder:** `config.json` (hub address, your key, name, limits and switches; written in one step and, on Mac and Linux, readable only by you), `recent-completions.json` (completion timestamps for the rolling hourly limit), `activity.json` (when
-  work ran, kept 7 days by default, never sent anywhere), `guide-seen`, `window.lock` (macOS and Linux) and
+  work ran, kept 7 days by default, never sent anywhere), `guide-seen`, `window.lock` (macOS and Linux), `restore.pending` (a new key, kept only until a restore finishes),
+  `config.old.json` (your old settings, set aside when a key stops working and you choose Join again) and
   `webview/` (the window's own browser data).
 - **Downloads folder:** `runners/`, `models/`, `downloads/` and `catalog.json`. Empty unless you switch on
   Pictures or Upscaling.
-- **Temporary folder:** one `squeeze-jâ€¦` folder per picture job, deleted when the job ends (and swept on the next
+- **Temporary folder:** one `squeeze-j…` folder per picture job, deleted when the job ends (and swept on the next
   start). While installing Ollama, its installer is downloaded there and deleted afterwards.
   A `squeeze-notice` folder holds the browser data of the small "already running" window, if you ever see it.
 - **Windows:** the first time it opens, the app copies itself to `%LOCALAPPDATA%\Programs\TangGangSqueeze` and
   adds "The Squeeze" to the Start menu and the desktop. A later download updates that same copy when you run it.
-- **macOS:** the Terminal install puts the app in `~/.squeeze`. On first open it can write an unsigned
-  `~/Applications/The Squeeze.app`. There is no paid Apple notarization.
+- **macOS:** the Terminal install puts the app in `~/.squeeze`. On first open it can write
+  `~/Applications/The Squeeze.app`, signed on your own computer (ad-hoc). There is no paid Apple notarization.
 - **Linux:** it adds `~/.local/share/applications/life.tanggang.squeeze.desktop` and its icon to your app menu.
   The Terminal install also keeps a copy in `~/.squeeze`.
 - **Ollama** keeps the models it downloads in its own folder, as it does for any other app.
@@ -108,19 +112,23 @@ app menu step. `SQUEEZE_HUB` can point a local test window at a mock hub on this
   NVIDIA GPU utilization and VRAM use shown in the window are sampled locally with `nvidia-smi`. The window also keeps up to 31 successful job timings per type in memory during the current session. The timing summary is never written to disk or sent to the hub.
   If idle time cannot be measured, The Squeeze waits instead of treating the computer as idle.
 - **`sd-cli` and `realesrgan-ncnn-vulkan`**, only for picture jobs you switched on, at low priority, one job at a time.
+- **Helpers that come with your system.** On Mac and Linux, `/bin/sh` starts the second Ollama and ends it with the app,
+  and `kill` stops it. Windows uses `taskkill` to stop a picture job. On a Mac, `ditto` and `spctl` unpack and check
+  Ollama, and `codesign` signs the small app bundle on your own computer. On Linux, `pkexec` asks for your password
+  before Ollama's installer runs.
 - **Your web browser**, when you click a link in the window.
 
 ## What's on by default, and how to turn it off
 
 | Setting | Default | Where to change it |
 |---|---|---|
-| Archive work | **On** | Settings â†’ What I squeeze â†’ Archive |
+| Archive work | **On** | Settings → What I squeeze → Archive |
 | CPU image text (Windows x64, Linux x64/ARM64, macOS 15+ Intel/Apple silicon) | Off | `squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256`, with the operator-installed helper and CPU or Both mode. |
-| Spot duplicate posts | Off | Settings â†’ What I squeeze or `squeeze archive-matching on`. Uses CPU/Both mode when Archive is enabled. |
-| Answer Ask questions (Mid GPU and up) | **On** | Settings â†’ Answer Ask questions |
+| Spot duplicate posts | Off | Settings → What I squeeze or `squeeze archive-matching on`. Uses CPU/Both mode when Archive is enabled. |
+| Answer Ask questions (Mid GPU and up) | **On** | Settings → Answer Ask questions |
 | Start Ollama if it isn't running | **On** | Settings |
 | Pause on battery, pause for games | **On** | Settings |
-| Pictures, Upscaling | Off | Settings â†’ What I squeeze |
+| Pictures, Upscaling | Off | Settings → What I squeeze |
 | Start when this computer is idle | Off | Settings. After you press Start, sharing waits for idle time. |
 | Wake when archive work arrives | Off | Settings. Uses the existing outbound hub socket while the app is sharing. |
 
