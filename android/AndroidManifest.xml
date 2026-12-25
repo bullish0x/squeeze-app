@@ -12,7 +12,7 @@
         android:exported="false" android:foregroundServiceType="specialUse"
         android:stopWithTask="false">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-          android:value="User-started volunteer archive transcript matching for up to five minutes, with an ongoing countdown and Stop action."/>
+          android:value="User-started volunteer work, spotting duplicate public posts for up to five minutes, with an ongoing countdown and Stop action."/>
     </service>
     <activity android:name="life.tanggang.squeeze.privateapp.MainActivity"
         android:launchMode="singleTask"

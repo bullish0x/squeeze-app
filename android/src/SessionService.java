@@ -123,7 +123,7 @@ public final class SessionService extends Service {
         PendingIntent cancel = PendingIntent.getService(this, session.id, stop, PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_session)
-                .setContentTitle("Matching archive transcripts")
+                .setContentTitle("Spotting duplicate posts")
                 .setContentText("Time remaining in this session")
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE)

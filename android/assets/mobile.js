@@ -42,7 +42,7 @@
   };
   const laneNames = [
     ["discovery", "Discovery"], ["ocr", "Image text"], ["rapid", "CPU image text"],
-    ["matching", "Matching"], ["links", "Link checks"]
+    ["matching", "Duplicate posts"], ["links", "Link checks"]
   ];
   const statuses = {pending:"Pending",accepted:"Accepted",returned:"Returned",failed:"Failed",direct:"Credited",legacy:"Historical"};
   let state, page = "home", lastProfile = "";
@@ -82,14 +82,14 @@
     const rows = Array.isArray(data) ? data.filter(r => r && (!all || $("filter").value === "all" || r.quality === $("filter").value)) : [];
     const list = rows.slice(0, all ? 20 : 3).map(r => {
       const item = make("div", null, "item"), job = make("div");
-      job.append(make("b", r.type === "archive.match" ? "Archive match" : "Archive job"));
+      job.append(make("b", r.type === "archive.match" ? "Duplicate check" : "Archive job"));
       if (valid(r.at) && r.at > 0 && r.at <= 8640000000000)
         job.append(make("time", new Date(r.at * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})));
       const quality = Object.hasOwn(statuses, r.quality) ? r.quality : "pending";
       item.append(job, make("span", statuses[quality], "review " + quality), make("strong", (r.points > 0 ? "+" : "") + number(r.points)));
       return item;
     });
-    if (!list.length) list.push(make("p", !Array.isArray(data) ? "History unavailable." : data.length ? "No matches for this filter." : "Your first match will appear here."));
+    if (!list.length) list.push(make("p", !Array.isArray(data) ? "History unavailable." : data.length ? "No matches for this filter." : "Your first job will appear here."));
     $("entries").replaceChildren(...list);
   }
 
@@ -124,8 +124,11 @@
     $("theme").querySelector("use").setAttribute("href", s.light ? "#i-moon" : "#i-sun");
     $("theme").setAttribute("aria-label", s.light ? "Switch to dark mode" : "Switch to light mode");
     const connected = !!s.connected && s.matchingOpen !== false;
-    text("hub", s.checking ? "Checking Hub" : connected ? "Hub connected" : s.connected ? "Matching closed" : "Hub offline");
+    text("hub", s.checking ? "Checking Hub" : connected ? "Hub connected" : s.connected ? "No jobs open" : "Hub offline");
     $("hub").classList.toggle("online", connected);
+    show("update", !!s.updateVersion);
+    text("update", s.updateVersion ? "Get The Squeeze " + s.updateVersion : "");
+    text("version", s.version ? "The Squeeze " + s.version : "");
     show("hero", home);
     show("back", !home);
     show("welcome", !joined);
@@ -138,11 +141,13 @@
     show("breakdown", home && joined);
     show("controls", joined);
     show("mini", running && !home);
-    show("start", !running);
+    show("start", !running && !s.ended);
+    show("again", !running && !!s.ended);
+    $("again").disabled = !!s.busy;
     show("stop", running);
     show("get-code", !s.testing);
     show("test", s.testing);
-    show("mode", !running);
+    show("mode", !running && !s.ended);
     for (const id of ["settings", "board"]) $(id).setAttribute("aria-pressed", String(page === id));
     for (const id of ["join","forget","code","restore"]) $(id).disabled = s.busy || running;
     $("issue").disabled = !me || s.busy || running;
@@ -181,10 +186,10 @@
     text("session-caption", !running && s.submitted > 0 ? "Last session" : "This session");
     const waiting = running && s.waiting;
     document.body.classList.toggle("waiting", !!waiting);
-    text("state", !joined ? "Welcome" : unsafe ? "On hold" : waiting ? "In queue" : running ? "Juicing now" : "Ready");
-    text("title", !joined ? "GM,\njuicer." : unsafe ? "Juicing\non hold" : waiting ? "Waiting for\nwork" : running ? "Matching\narchives" : "Ready to\njuice");
+    text("state", !joined ? "Welcome" : unsafe ? "On hold" : s.ended ? "Signed out" : waiting ? "In queue" : running ? "Juicing now" : "Ready");
+    text("title", !joined ? "GM,\njuicer." : unsafe ? "Juicing\non hold" : s.ended ? "Join\nagain" : waiting ? "Waiting for\nwork" : running ? "Spotting\nduplicates" : "Ready to\njuice");
     const engine = running && s.route || (s.mode === "gpu" ? "GPU" : "CPU");
-    text("engine", !joined ? "Archive matching" : engine + (running && s.submitted && engine !== "CPU fallback" ?
+    text("engine", !joined ? "Spot duplicate posts" : engine + (running && s.submitted && engine !== "CPU fallback" ?
       " · " + number(s.submitted) + " submitted" : " · Archive"));
     $("status").classList.toggle("warning", !!unsafe);
     text("status", unsafe || s.status || "");
@@ -245,6 +250,8 @@
   $("name").oninput = nameControls;
   bind("save-name", () => send("name", $("name").value.trim()));
   bind("forget", () => send("forget"));
+  bind("again", () => send("forget"));
+  bind("update", () => send("update"));
   bind("start", () => send("start"));
   bind("stop", () => send("stop"));
   bind("stop-mini", () => send("stop"));

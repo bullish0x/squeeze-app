@@ -28,6 +28,7 @@
 <button id="settings" class="icon" aria-label="Settings" hidden><svg aria-hidden="true"><use href="#i-sliders"/></svg></button>
 </div></header>
 <main>
+<button id="update" class="link" hidden></button>
 <section id="hero">
 <div class="press"><svg class="scene" id="scene" viewBox="0 0 450 280" aria-hidden="true">
 <defs><g id="spark" fill="#fff9da"><path d="M0-18Q2-2 14 0Q2 2 0 18Q-2 2-14 0Q-2-2 0-18"/></g><path id="seg" d="M5-6L8-46Q8-55 16-52Q32-47 42-34Q46-29 40-25L9-4Q5-2 5-6" fill="#ff8420"/></defs>
@@ -52,10 +53,11 @@
 <span id="pop" aria-hidden="true"><svg viewBox="0 0 20 20"><path fill="#ff7d1c" d="M10 1Q3 9 3 13a7 7 0 0 0 14 0Q17 9 10 1"/></svg>Submitted</span></div>
 <div class="eyebrow" id="state">Welcome</div>
 <h1 id="title">GM,<br>juicer.</h1>
-<div id="engine">Archive matching</div>
+<div id="engine">Spot duplicate posts</div>
 <div id="session-mode" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0"/></svg><span id="session-label"></span></div>
 <div id="controls" hidden>
 <button id="start" class="primary"><svg aria-hidden="true"><use href="#i-play"/></svg>Start juicing</button>
+<button id="again" class="primary" hidden><svg aria-hidden="true"><use href="#i-again"/></svg>Join again</button>
 <button id="stop" class="primary" hidden><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop juicing</button>
 <time id="timer" aria-label="Time left">05:00</time>
 <label class="picker"><select id="mode" aria-label="Processing mode"><option value="auto">Auto</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
@@ -66,7 +68,7 @@
 <button class="link" id="retry-restore" hidden>Retry restore</button>
 <section id="welcome">
 <h2>Join this phone</h2>
-<p>Match public archive excerpts in five-minute sessions. You choose when to start.</p>
+<p>Help spot duplicate public posts in five-minute sessions. You choose when to start.</p>
 <label for="code">One-time join code</label>
 <input id="code" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="Enter your code">
 <button class="primary wide" id="join">Join the Squeeze <svg aria-hidden="true"><use href="#i-next"/></svg></button>
@@ -115,11 +117,11 @@
 <p id="recovery-note"></p>
 <button class="link" id="issue">Create recovery code</button>
 <h3>Processing</h3>
-<p>Auto uses CPU for short matches. GPU uses WebGPU with CPU fallback. Credit is the same for accepted matches.</p>
+<p>Auto uses the CPU, which is quicker for this. GPU uses WebGPU and falls back to the CPU. Credit is the same.</p>
 <h3>Battery &amp; temperature</h3>
 <p>Juicing stops if Battery Saver turns on, Android reports moderate heat, or the battery reaches 38&nbsp;°C. Unplugged sessions stop at 20% charge.</p>
 <button id="forget" class="link">Forget this phone</button>
 </section>
-<footer><div id="battery"></div><small id="session-help"></small></footer>
+<footer><div id="battery"></div><small id="session-help"></small><small id="version"></small></footer>
 </main>
 </body></html>
