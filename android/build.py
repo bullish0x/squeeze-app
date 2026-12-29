@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Only the shipped script can execute. This WebView has no network access.
     page = (source/"mobile.html").read_text(encoding="utf-8-sig")
     css = (source/"mobile.css").read_text(encoding="utf-8-sig")
-    script = (source/"mobile.js").read_text(encoding="utf-8-sig")
+    script = (root.parent/"ui"/"pairing.js").read_text(encoding="utf-8-sig") + "\n" + (source/"mobile.js").read_text(encoding="utf-8-sig")
     if "</script" in script.lower() or "</style" in css.lower():
         raise ValueError("Unsafe end tag in bundled UI source")
     for font in ("display.ttf","body.ttf","body-bold.ttf"):

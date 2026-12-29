@@ -43,7 +43,12 @@ def main():
 
     def me():
         return {"jobs_done": state["done"], "hours_given": round(state["seconds"] / 3600, 2), "tier": opts.tier,
-                "tier_label": TIERS[opts.tier], "username": None, "tag": "0001", "badges": [], "streak": 0}
+                "tier_label": TIERS[opts.tier], "username": None, "tag": "0001", "badges": [], "streak": 0, "points": state["done"], "device_id": "J-0000000001", "linked": False}
+
+    def crate():
+        return {"crate": "C-0000000001", "owner": True, "name": None, "tag": "0001", "points": state["done"], "pending": None,
+                "devices": [{"device": "J-0000000001", "primary": True, "self": True, "tag": "0001", "points": state["done"],
+                             "jobs": state["done"], "ref": None}]}
 
     def needs():
         return {
@@ -147,6 +152,8 @@ def main():
                     state["seconds"] += float(body.get("seconds") or 0)
                 print(f"<- {parts[2]} {json.dumps(body)[:300]}", flush=True)
                 return self.reply(200, {"ok": True, "completed": "error" not in body, "me": me()})
+            if self.path == "/v1/pair":  # My Crate opens and shows this one device; linking needs the real hub
+                return self.reply(200, crate()) if body.get("action") == "status" else self.reply(409, {"error": "not in the mock hub"})
             if self.path == "/v1/me/name":
                 return self.reply(200, {"ok": True})
             return self.reply(404, {"error": "not in the mock hub"})

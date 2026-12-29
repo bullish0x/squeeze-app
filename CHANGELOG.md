@@ -3,6 +3,11 @@
 One version number, kept in `Cargo.toml`. Each release is a `vX.Y.Z` tag on `main` with one GitHub release.
 The release workflow copies the `## X.Y.Z` section below into that release's notes, so write it before tagging.
 
+## Unreleased
+
+- My Crate: link your devices so their oranges count on one leaderboard line. Open it in Settings, or run `squeeze crate` in a terminal. Each device keeps its own history, and you can unlink it at any time.
+- Your Juicer ID now shows with your contribution, so you can tell your devices apart when you link them.
+
 ## 0.9.3
 
 - Juicing no longer fills your computer's memory. Ollama used to keep up to 8 GB of old prompts for each model. Archive jobs now run on an Ollama of the app's own that keeps none, one job at a time or two, and it closes when you pause or quit. Macs with less than 32 GB also hold one model at a time.

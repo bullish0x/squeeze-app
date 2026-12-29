@@ -523,6 +523,8 @@ body[data-page="overview"] .stage :focus-visible { outline-color: var(--ink); }
 :root[data-theme="light"] #btn-go:not(:disabled) { background: #221e18; color: white; }
 #blend-elapsed { font: 14px monospace; }
 body[data-page="overview"] .fine { color: var(--ink-soft); text-align: left; font-size: 12px; margin-top: 5px; font-weight: 400; }
+#device-id { display: block; color: var(--ink-soft); font: 600 13px/1.4 monospace; user-select: text; }
+#device-id:empty { display: none; }
 .score { color: var(--accent); font-weight: 650; font-size: 18px; margin: 14px 0 18px; }
 .score strong { font: 760 52px/1 var(--display); color: var(--ink); letter-spacing: -.04em; margin-right: 5px; }
 .blend-stats { color: var(--muted); }

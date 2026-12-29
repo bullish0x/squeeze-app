@@ -25,7 +25,7 @@
   const bind = (id, action) => $(id).addEventListener("click", action);
   const nameChanged = () => $("name").value.trim() !== (state.me?.username || "");
   function nameControls() {
-    const locked = !state.me || state.busy || state.running;
+    const locked = !state.me || state.me.linked || state.busy || state.running;
     $("name").disabled = !!locked;
     $("save-name").disabled = !!locked || !nameChanged();
   }
@@ -150,7 +150,7 @@
     show("mode", !running && !s.ended);
     for (const id of ["settings", "board"]) $(id).setAttribute("aria-pressed", String(page === id));
     for (const id of ["join","forget","code","restore"]) $(id).disabled = s.busy || running;
-    $("issue").disabled = !me || s.busy || running;
+    $("crate").disabled = $("issue").disabled = !me || s.busy || running;
     text("issue", me?.recovery_ready ? "Replace recovery code" : "Create recovery code");
     text("recovery-note", running ? "Stop this session to manage your code." :
       me?.recovery_ready ? "A single-use code is active. Replace it if you lost your copy." :
@@ -158,7 +158,7 @@
     if (page === "settings") {
       if (!prev?.me || $("name").value === (prev.me.username || "")) $("name").value = me?.username || "";
       nameControls();
-      text("name-help", me ? "Shown as " + identity(me.username, me.tag) +
+      text("name-help", me?.linked ? "Change the shared name on your primary Juicer." : me ? "Shown as " + identity(me.username, me.tag) +
         ". Use 3–20 letters, numbers or underscores. Clear and save to show only your tag." :
         "Waiting for your Hub profile…");
     }
@@ -198,6 +198,7 @@
     if (signature === lastProfile) return;
     lastProfile = signature;
     text("points", number(me?.points));
+    text("device-id", me?.device_id ? "Juicer ID · " + me.device_id : "");
     text("identity", me ? identity(me.username, me.tag) : "");
     text("jobs", number(me?.jobs_done));
     text("submitted", number(s.submitted));
@@ -235,6 +236,8 @@
     else if (next === "history") send("refresh");
   }
   const back = () => {
+    const crate = document.querySelector("dialog.sq-pair[open]");
+    if (crate) { crate.close(); return true; }
     if (page === "home") return false;
     navigate("home");
     return true;
@@ -245,6 +248,10 @@
   bind("join", () => send("join", $("code").value.trim()));
   bind("restore", () => send("restore"));
   bind("retry-restore", () => send("restore"));
+  bind("crate", () => {
+    window.pairTransport = window.nativePair(data => send("pair", data));
+    window.openPairing();
+  });
   bind("issue", () => send("issue"));
   bind("get-code", () => send("getCode"));
   $("name").oninput = nameControls;

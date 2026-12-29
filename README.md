@@ -86,6 +86,19 @@ cargo build --release --locked --no-default-features    # terminal only (Linux s
 
 On Linux, the windowed build requires WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev libgtk-3-dev` on Debian/Ubuntu). `packaging/` contains the release build scripts (`build_mac.sh` and `build_linux.sh`).
 
+## My Crate
+
+My Crate puts all your devices on one leaderboard line. Each device still keeps its own oranges, history and Juicer ID.
+
+1. Join on each device first.
+2. On the device whose name you want to keep, open **Settings → My Crate** and create a code. It works for five minutes.
+3. On the other device, open My Crate, enter the code and check the Juicer ID it shows.
+4. Approve the request on the first device.
+
+You can unlink a device at any time, and its oranges go back to its own line. Keep codes private. To move a juicer to a new computer, use recovery instead.
+
+In a terminal, use `squeeze crate` to see your crate, `squeeze crate issue` and `squeeze crate approve` on the first device, and `squeeze crate join` on the other. `squeeze crate cancel` withdraws a request and `squeeze crate unlink` separates a device.
+
 ## Terminal use
 
 `squeeze` with no arguments opens the window. Without a display, or with a subcommand, it runs in the terminal:
@@ -95,6 +108,7 @@ squeeze setup --code SQZ-XXXX    # join this computer and get ready
 squeeze join --code SQZ-XXXX     # same as the window's Join: register, prepare, then wait
 squeeze run                      # squeeze until you stop it
 squeeze status | pause | resume
+squeeze crate                    # link your devices on the leaderboard
 squeeze add images | remove images
 ```
 

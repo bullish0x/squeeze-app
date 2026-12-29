@@ -768,6 +768,21 @@ public final class MainActivity extends Activity {
             case "restore":
                 if ((!joined || hub.pendingRestore()) && !busy && !running) restoreDialog();
                 break;
+            case "pair":
+                if (!joined || busy || running || me == null || !(raw instanceof JSONObject)) {
+                    web.evaluateJavascript("window.pairReply({error:true})",null);
+                    break;
+                }
+                io.execute(() -> {
+                    String reply;
+                    try {
+                        reply = fields(hub.pair((JSONObject)raw),"crate","device","owner","name","tag","points",
+                            "devices","pending","code","expires","qr","ref","ok").toString();
+                    } catch (Exception e) { reply = "{\"error\":true}"; }
+                    String script = "window.pairReply(JSON.parse("+JSONObject.quote(reply)+"))";
+                    main.post(() -> { if (!destroyed) web.evaluateJavascript(script,null); });
+                });
+                break;
             case "issue":
                 if (joined && !busy && !running && me != null) issueDialog();
                 break;
@@ -819,7 +834,7 @@ public final class MainActivity extends Activity {
         return out;
     }
     private JSONObject profile() throws JSONException {
-        JSONObject out = fields(me,"username","tag","jobs_done","points","hours_given","streak","status","recovery_ready");
+        JSONObject out = fields(me,"device_id","linked","username","tag","jobs_done","points","hours_given","streak","status","recovery_ready");
         out.put("week",fields(me.optJSONObject("week"),"rank","oranges","of"));
         out.put("quality",fields(me.optJSONObject("quality"),"accepted","pending","returned"));
         out.put("history",rows(me,"history",20,"type","at","quality","points","leads","findings"));

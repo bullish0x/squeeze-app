@@ -38,6 +38,16 @@ fn normalize(raw: &str) -> Result<String, &'static str> {
     }
     Ok(code)
 }
+/// One My Crate step. The hub decides what this juicer may see or change.
+pub fn pair(data: Value) -> Result<Value, &'static str> {
+    let c = load_config().ok_or("Join the Hub on this device before opening My Crate.")?;
+    let base = checked_hub(&c.hub)?;
+    client().post(&format!("{base}/v1/pair"))
+        .set("authorization", &format!("Bearer {}", c.token))
+        .send_json(data).and_then(|r| r.into_json().map_err(Into::into))
+        .map_err(|_| "Could not confirm this step. Check the code and run squeeze crate again.")
+}
+
 pub fn issue() -> Result<String, &'static str> {
     let c = load_config().ok_or("Join the Hub before creating a recovery code.")?;
     let base = checked_hub(&c.hub)?;
