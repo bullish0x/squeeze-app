@@ -86,7 +86,7 @@ struct Shared {
 struct Install { done: u64, total: u64, running: bool, error: Option<String>, cancel: Arc<AtomicBool> }
 
 /// What the background threads tell the window: something changed, or a message from the page.
-enum Wake { Changed, Page(String), Recovery(bool, Result<String, &'static str>) }
+enum Wake { Pair(Value), Changed, Page(String), Recovery(bool, Result<String, &'static str>) }
 
 // ------------------------------------------------------------------ the page, built into the exe
 
@@ -95,6 +95,7 @@ struct Asset { path: &'static str, kind: &'static str, bytes: &'static [u8] }
 const ASSETS: &[Asset] = &[
     Asset { path: "index.html", kind: "text/html; charset=utf-8", bytes: include_bytes!("../ui/index.html") },
     Asset { path: "app.css", kind: "text/css; charset=utf-8", bytes: include_bytes!("../ui/app.css") },
+    Asset { path: "pairing.js", kind: "text/javascript; charset=utf-8", bytes: include_bytes!("../ui/pairing.js") },
     Asset { path: "app.js", kind: "text/javascript; charset=utf-8", bytes: include_bytes!("../ui/app.js") },
     Asset { path: "fonts/bricolage.woff2", kind: "font/woff2", bytes: include_bytes!("../ui/fonts/bricolage.woff2") },
     Asset { path: "fonts/source-sans.woff2", kind: "font/woff2", bytes: include_bytes!("../ui/fonts/source-sans.woff2") },
@@ -467,6 +468,9 @@ pub fn run() {
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            WinEvent::UserEvent(Wake::Pair(reply)) => {
+                let _ = webview.evaluate_script(&format!("window.pairReply({reply})"));
+            }
             WinEvent::UserEvent(Wake::Recovery(restore, outcome)) => {
                 app.recovering = false;
                 if restore && outcome.is_ok() {
@@ -826,6 +830,14 @@ impl App {
                 (s.failed, s.exited, s.me, s.tier) = (None, false, Value::Null, None);
                 drop(s);
                 (self.engine, self.config) = (None, None);
+            }
+            "pair" => {
+                let proxy = self.proxy.clone();
+                let data = msg["data"].clone();
+                thread::spawn(move || {
+                    let reply = super::recovery::pair(data).unwrap_or_else(|_| json!({"error": true}));
+                    let _ = proxy.send_event(Wake::Pair(reply));
+                });
             }
             "restore" | "issue_recovery" => {
                 let restore = msg["cmd"] == "restore";

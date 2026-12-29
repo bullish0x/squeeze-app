@@ -32,6 +32,7 @@ Spotting duplicate posts compares sets of random numbers in memory. Each number 
 
 - `POST /v1/register` once, when you join with a code
 - `GET /v1/me`, `POST /v1/me/name` for your stats and your optional leaderboard name. The app checks updated review totals while a submitted job is pending
+- `POST /v1/pair`, only when you open or manage My Crate. The hub links the devices you approve, shows each one's Juicer ID, oranges and job count to the others in the crate, and adds up their oranges under one public name. Codes last five minutes. Juicer and crate IDs are labels and can't sign anyone in
 - `GET /v1/needs` for the models your tier uses. The app asks your Ollama for its version when the list has a yes/no model, which needs Ollama 0.40.9 or later
 - `POST /v1/jobs/next`, then `GET /v1/jobs/{id}/input`, `GET /v1/media/{id}`, `POST /v1/jobs/{id}/heartbeat` and `POST /v1/jobs/{id}/result` to do a job
 - `GET /v1/runner/catalog` for the list of pinned picture models

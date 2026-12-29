@@ -935,6 +935,7 @@ fn show(me: &Value) {
         println!("@account {me}");
         return;
     }
+    if let Some(id) = me["device_id"].as_str() { println!("Juicer ID · {id}"); }
     print!("The Squeeze · {} jobs completed · {} h given",
            me["jobs_done"].as_u64().unwrap_or(0), me["hours_given"].as_f64().unwrap_or(0.0));
     if let Some(points) = me["points"].as_u64() { print!(" · {points} oranges credited"); }
@@ -1948,6 +1949,57 @@ fn has_screen() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some()
 }
 
+/// `squeeze crate`: link this juicer with your others, from the terminal.
+fn manage_crate(args: &[String]) {
+    if engine() || args.len() > 2 { fail("Use squeeze crate privately. Enter codes only at the prompt."); }
+    let call = |data| recovery::pair(data).unwrap_or_else(|e| fail(e));
+    let state = call(json!({"action":"status"}));
+    let text = |key: &str| state[key].as_str().unwrap_or_default();
+    println!("My Crate · {} · {} #{} · {} oranges", text("crate"), state["name"].as_str().unwrap_or("Juicer"), text("tag"), state["points"]);
+    let devices = state["devices"].as_array().unwrap_or_else(|| fail("No device list."));
+    for d in devices {
+        println!("{} · {} oranges · {} jobs{}{}", d["device"].as_str().unwrap_or_default(), d["points"], d["jobs"],
+            if d["primary"]==true {" · primary"} else {""}, if d["self"]==true {" · this Juicer"} else {""});
+    }
+    let pending = &state["pending"];
+    if !pending.is_null() {
+        println!("Pending link · {} #{}",pending["device"].as_str().unwrap_or("waiting for device"),pending["tag"].as_str().unwrap_or(""));
+    }
+    let confirm = |prompt:&str| {
+        if ask(prompt,"").trim()!="YES" { fail("No change made."); }
+    };
+    match args.get(1).map(String::as_str).unwrap_or("status") {
+        "status" => println!("squeeze crate issue | join | approve | cancel | unlink"),
+        "issue" => {
+            let r = call(json!({"action":"issue"}));
+            println!("Pairing code · {} · private for five minutes. Run squeeze crate approve after the other Juicer requests a link.",r["code"].as_str().unwrap_or_default());
+        }
+        "join" => {
+            let code = ask("Pairing code","").trim().to_uppercase();
+            let target = call(json!({"action":"preview","code":code}));
+            println!("Primary Juicer {} · {} #{}",target["device"].as_str().unwrap_or_default(),target["name"].as_str().unwrap_or("Juicer"),target["tag"].as_str().unwrap_or_default());
+            confirm("Combine leaderboard credit under this name? Type YES");
+            call(json!({"action":"request","code":code,"ref":target["ref"]}));
+            println!("Requested. Approve on the primary Juicer.");
+        }
+        "approve" | "cancel" => {
+            let action = &args[1];
+            if pending.is_null() || (action=="approve" && pending["canApprove"]!=true) { fail("No matching request."); }
+            confirm("Confirm the pending action above. Type YES");
+            call(json!({"action":action,"ref":pending["ref"]}));
+            println!("Crate updated.");
+        }
+        "unlink" => {
+            let id = ask("Juicer ID to unlink","").trim().to_uppercase();
+            let d = devices.iter().find(|d| d["device"]==id && d["ref"].is_string()).unwrap_or_else(||fail("Select an eligible linked device."));
+            confirm("Unlink this Juicer with its own history and points? Type YES");
+            call(json!({"action":"unlink","ref":d["ref"]}));
+            println!("Juicer unlinked.");
+        }
+        _ => fail("Run squeeze crate for available commands."),
+    }
+}
+
 fn main() {
     // Older macOS hands apps opened from Finder a -psn_ argument; it means nothing to us.
     let mut args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn_")).collect();
@@ -1978,6 +2030,7 @@ fn main() {
             println!("\nSqueezing for the archive. Leave this window open; close it to stop.\n");
             lend(config)
         }
+        "crate" => manage_crate(&args),
         "recovery-code" => {
             if engine() || !args.iter().any(|arg| arg == "--replace") {
                 fail("Run squeeze recovery-code --replace privately. Any previous recovery code expires.");
@@ -2122,7 +2175,7 @@ fn main() {
         }
         _ => {
             println!("squeeze            set up (first time), get ready, and start squeezing");
-            println!("squeeze setup | join | recovery-code --replace | restore | prepare | run | status | history [--json] | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
+            println!("squeeze setup | join | crate | recovery-code --replace | restore | prepare | run | status | history [--json] | pause | resume | hardware | mode cpu/gpu/both | archive-matching on/off");
             println!("squeeze rapid-ocr on ABSOLUTE_PYTHON SHA256 ABSOLUTE_SCRIPT SHA256 | rapid-ocr off");
             println!("squeeze add images | add upscaling | remove images | remove upscaling");
             println!("Settings file: {}", config_path().display());

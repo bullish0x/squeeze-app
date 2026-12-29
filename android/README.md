@@ -21,6 +21,8 @@ Recovery requires a Hub with recovery enabled. On a signed-in installation, stop
 
 On an unjoined installation, choose **Restore with recovery code**. The previous installation loses access. The tag, public name, credit and history stay with the same juicer. Start a new session only after checking the new device settings. Create a fresh recovery code after the move. If the connection drops, refresh on the receiving installation and retry there with the same code.
 
+My Crate links juicers that have already joined. It doesn’t move a login. Stop your session, then open **Settings → My Crate**. The primary device makes a five-minute code and approves the other device after you check its Juicer ID. Scan the QR code with any camera app and paste its text. The app needs no camera permission.
+
 An invite starts a separate juicer. Never remove an existing installation’s only key without first saving a recovery code. There is no recovery by public name or tag.
 
 ## Build locally

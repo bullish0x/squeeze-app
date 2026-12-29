@@ -79,6 +79,7 @@
 </section>
 <section id="contribution" hidden>
 <div class="row"><h2>Your contribution</h2><button class="refresh" id="refresh" aria-label="Refresh account"><svg aria-hidden="true"><use href="#i-again"/></svg></button></div>
+<p id="device-id"></p>
 <div class="row totals"><div class="score"><strong id="points"></strong> points</div><span id="identity"></span></div>
 <div class="stats">
 <div><b id="jobs"></b>Jobs done</div>
@@ -113,6 +114,9 @@
 <label for="name">Public leaderboard name</label>
 <div class="row"><input id="name" placeholder="Optional" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-help"><button id="save-name" class="primary">Save</button></div>
 <p id="name-help"></p>
+<h3>My Crate</h3>
+<p>Link your Juicers to combine oranges on the leaderboard.</p>
+<button class="link" id="crate">Open My Crate</button>
 <h3>Juicer recovery</h3>
 <p id="recovery-note"></p>
 <button class="link" id="issue">Create recovery code</button>

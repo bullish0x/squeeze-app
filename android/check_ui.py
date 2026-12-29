@@ -28,7 +28,7 @@ with sync_playwright() as pw:
         assert not overflow, (page.viewport_size, overflow)
 
     el = lambda key: page.locator("#" + key)
-    profile = dict(username="Example_Long_Name_20", tag="abc1", points=125, jobs_done=127,
+    profile = dict(device_id="J-A001B002C0", username="Example_Long_Name_20", tag="abc1", points=125, jobs_done=127,
                    quality=dict(pending=2), week=dict(rank=4, oranges=125),
                    archive=dict(done=18,total=80,lanes={}),
                    history=[dict(type="archive.match",quality="pending",points=0,at=1797889030)])
@@ -52,6 +52,7 @@ with sync_playwright() as pw:
             assert "Keep app open" not in page.locator("body").inner_text()
             assert "14 submitted" in el("engine").inner_text()
             assert el("progress").inner_text() == "22.500%"
+            assert "J-A001B002C0" in el("device-id").inner_text()
             assert el("pending-count").is_visible()
             fits()
             if len(sys.argv)>1 and not sys.argv[1].startswith("--") and width==360:
@@ -86,6 +87,16 @@ with sync_playwright() as pw:
             render()
             assert el("name").input_value()==profile["username"]
             assert el("issue").is_enabled()
+            el("crate").click()
+            assert page.evaluate("window.lastCommand")==dict(cmd="pair",value=dict(action="status"))
+            page.evaluate("reply => window.pairReply(reply)", dict(crate="C-1", name=None, tag="abc1", owner=True, points=125, pending=None,
+                devices=[dict(device="J-A001B002C0", primary=True, self=True, points=125, jobs=127, ref=None)]))
+            crate = page.locator("dialog.sq-pair")
+            crate.get_by_text("Create pairing code").wait_for()
+            assert "J-A001B002C0" in crate.inner_text() and crate.evaluate("e => e.scrollWidth <= e.clientWidth + 2")
+            assert page.evaluate("window.squeeze.back()") and crate.is_hidden() and el("crate").is_visible()
+            render(me=dict(profile,linked=True))
+            assert el("name").is_disabled() and "primary" in el("name-help").inner_text()
             render(me=dict(profile,recovery_ready=True))
             assert "Replace" in el("issue").inner_text()
             assert el("save-name").is_disabled()
@@ -101,7 +112,7 @@ with sync_playwright() as pw:
             fits()
             render(running=True)
             assert el("background").is_disabled()
-            assert el("issue").is_disabled()
+            assert el("issue").is_disabled() and el("crate").is_disabled()
             if len(sys.argv)>1 and not sys.argv[1].startswith("--") and width==360 and not light:
                 render(me=dict(profile,username=None), status="Background sessions enabled.")
                 el("name").fill("")

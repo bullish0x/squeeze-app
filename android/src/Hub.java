@@ -96,6 +96,10 @@ public final class Hub {
 
     public boolean pendingRestore() { return prefs.getBoolean("restoring", false); }
 
+    public JSONObject pair(JSONObject data) throws Exception {
+        return request("/v1/pair",data,null,true);
+    }
+
     public String issueRecovery() throws Exception {
         String code = request("/v1/recovery/issue",new JSONObject(),null,true).getString("code");
         if (!code.matches("SQZR-[0-9A-F]{32}")) throw new IOException("Unexpected recovery code.");

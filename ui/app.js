@@ -275,6 +275,7 @@ function renderMain() {
 
   const me = S.me || {};
   $("#t-session").textContent = S.session_done || 0;
+  $("#device-id").textContent = me.device_id ? "Juicer ID · " + me.device_id : "";
   $("#blend-points").textContent = count(me.points) ? me.points.toLocaleString() : "–";
   $("#blend-jobs").textContent = count(me.jobs_done) ? me.jobs_done.toLocaleString() : "–";
   $("#blend-hours").textContent = Number.isFinite(me.hours_given) ? hoursText(me.hours_given) + " h" : "–";
@@ -581,7 +582,7 @@ function buildSettings() {
   const keepLabel = (d) => (d === 1 ? "1 day" : `${d} days`);
   const keep = [1, 7, 30, 90].map((d) => `<option value="${d}"${c.keep_activity_days === d ? " selected" : ""}>${keepLabel(d)}</option>`).join("");
   const me = S.me || {};
-  const tag = me.tag ? ` Your tag is #${esc(me.tag)}. Without a name you're listed as Juicer #${esc(me.tag)}.` : "";
+  const tag = me.linked ? " Change your shared name on the primary Juicer." : me.tag ? ` Your tag is #${esc(me.tag)}. Without a name you're listed as Juicer #${esc(me.tag)}.` : "";
   const askHint = chosen < 2 ? "Needs Mid GPU or better, so this computer won't be asked yet" : "While squeezing, write answers for Ask the archive";
 
   cols.innerHTML = `
@@ -622,9 +623,13 @@ function buildSettings() {
     <div class="card rows">
       <div class="row stack">
         <div><div class="t">Your name on the leaderboard</div><div class="h">Public, so not your real name.${tag}</div></div>
-        <div class="line"><input class="field" id="s-name" style="flex:1;min-width:0" maxlength="20" placeholder="3 to 20 letters, numbers or _" spellcheck="false" value="${esc(me.username || "")}"><button class="btn hot" id="s-name-save" type="button" disabled>Save</button></div>
+        <div class="line"><input class="field" id="s-name"${me.linked ? " disabled" : ""} style="flex:1;min-width:0" maxlength="20" placeholder="3 to 20 letters, numbers or _" spellcheck="false" value="${esc(me.username || "")}"><button class="btn hot" id="s-name-save" type="button" disabled>Save</button></div>
         <div class="msg" id="s-name-msg" role="status"></div>
       </div>
+    </div>
+    <h2>My Crate</h2>
+    <div class="card rows">
+      ${row("One crate, all your Juicers", "Combine oranges on the leaderboard. Each device keeps its own history.", `<button class="btn" type="button" id="crate-open">Open My Crate</button>`)}
     </div>
     <h2>Juicer recovery</h2>
     <div class="card rows"><div class="row stack">
@@ -941,6 +946,10 @@ document.addEventListener("click", (e) => {
       break;
     case "s-clear": send("clear_activity"); break;
     case "restore-open": recoveryDialog(true); break;
+    case "crate-open":
+      window.pairTransport = window.nativePair((data) => send("pair", { data }));
+      window.openPairing();
+      break;
     case "issue-open": recoveryDialog(false); break;
     case "s-name-save": send("name", { name: $("#s-name").value.trim() }); break;
   }
